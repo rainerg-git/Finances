@@ -107,3 +107,10 @@ test('ING-pushmelding wordt herkend', async () => {
   assert.equal(c.balance, 123456);
   assert.equal(A.parsePush('ING', 'Welkom terug'), null);
 });
+
+test('dezelfde pushmelding van twee telefoons telt één keer', async () => {
+  const A = await import('../js/analysis.js');
+  const base = { source: 'melding', date: '2026-12-02', amount: -1234, notes: '€ 12,34 betaald bij AH' };
+  const txs = [{ ...base, id: 'tx_melding_a', at: '2026-12-02T10:00:00Z' }, { ...base, id: 'tx_melding_b', at: '2026-12-02T10:01:10Z' }, { ...base, id: 'tx_melding_c', at: '2026-12-02T15:00:00Z' }];
+  assert.equal(A.effective(txs).length, 2);
+});

@@ -16,7 +16,19 @@ const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x
 const typeOf = t => catById(t.category).type;
 
 // Handmatige uitgaven die al aan een bankboeking gekoppeld zijn tellen niet mee
-export function effective(txs) { return txs.filter(t => !t.linkedTo && !t.deleted); }
+// Zonder gekoppelde, verwijderde en dubbele pushmeldingen (en/of-rekening: beide telefoons krijgen dezelfde melding)
+export function effective(txs) {
+  const out = txs.filter(t => !t.linkedTo && !t.deleted);
+  if (!out.some(t => t.source === 'melding')) return out;
+  const seen = [];
+  return out.filter(t => {
+    if (t.source !== 'melding') return true;
+    const ms = Date.parse(t.at || t.date);
+    if (seen.some(x => x.amount === t.amount && x.notes === t.notes && Math.abs(x.ms - ms) <= 15 * 60000)) return false;
+    seen.push({ amount: t.amount, notes: t.notes, ms });
+    return true;
+  });
+}
 
 // Dagelijkse, beïnvloedbare uitgaven: geen vaste lasten, sparen of eigen overboekingen
 export const isDaily = t => t.amount < 0 && ['variabel', 'genieten', 'onvoorzien'].includes(typeOf(t)) && t.category !== 'reizen';

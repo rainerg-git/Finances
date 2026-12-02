@@ -61,8 +61,10 @@ async function handlePush() {
   const log = [{ at, t: t.slice(0, 120), m: m.slice(0, 240), ok: !!p }, ...(S.settings.pushLog || [])].slice(0, 8);
   if (!p) { await saveSettings({ pushLog: log }); setTimeout(() => toast('ING-melding niet herkend, zie Meer › Automatisch'), 300); return; }
   const date = today(), time = now.toTimeString().slice(0, 5);
-  const id = 'tx_melding_' + hash(t + '|' + m + '|' + date + '|' + time);
-  if (!S.txs.some(x => x.id === id)) {
+  // zelfde melding op beide telefoons: zelfde id binnen een kwartier, en een bestaande gelijke melding telt niet nog eens
+  const id = 'tx_melding_' + hash(t + '|' + m + '|' + date + '|' + Math.floor(now.getTime() / 900000));
+  const dup = S.txs.some(x => x.id === id || (x.source === 'melding' && !x.deleted && x.notes === m && x.amount === p.amount && Math.abs(Date.parse(x.at) - now.getTime()) <= 15 * 60000));
+  if (!dup) {
     const doc = { id, source: 'melding', date, time, at, name: p.name, notes: m, amount: p.amount, balance: p.balance, kind: 'Pushmelding' };
     const docs = p.onlyBalance ? [] : [{ ...doc, ...categorize(doc, S.settings.rules) }];
     const patch = { pushLog: log };
