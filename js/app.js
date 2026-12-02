@@ -45,7 +45,19 @@ async function load() {
   S.settings = settings; S.txs = txs; S.plans = plans; S.ovr = ovr;
   S.me = (await store.meta('me')) ?? 0;
   await handlePush();
+  await fixPushNames();
   render();
+}
+
+// Oudere meldingen zonder naam opnieuw lezen met de verbeterde herkenning
+async function fixPushNames() {
+  const upd = [];
+  for (const t of S.txs) {
+    if (t.source !== 'melding' || t.deleted || t.nameFixed || !t.notes) continue;
+    const p = A.parsePush('', t.notes);
+    if (p && p.name && p.name !== t.name && p.name !== 'ING-melding') upd.push({ ...t, name: p.name, ...categorize({ ...t, name: p.name }, S.settings.rules), nameFixed: true });
+  }
+  if (upd.length) { await store.put(upd); S.txs = (await store.all()).txs; }
 }
 
 // Tasker opent de app met ?k=sleutel&t=titel&m=tekst van een ING-pushmelding

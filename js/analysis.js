@@ -542,9 +542,13 @@ export function parsePush(title = '', text = '') {
   const out = /[-−–]/.test(tx.sign) || /afgeschreven|betaald (bij|aan)|uitgegeven|afschrijving|incasso|pinbetaling|gepind|overgemaakt naar/.test(low);
   const amount = inc && !out ? tx.v : -tx.v;
   let name = '';
-  const m = /(?:\bbij|\baan|\bvan|\bnaar|\bdoor)\s+(.+?)(?=\s(?:op|om|met|via|is|zijn|voor)\s|[.,;!]|\s[-–]\s|\s€|$)/i.exec(s.slice(0, sIdx >= 0 && sIdx > tx.i ? sIdx : s.length));
+  const m = /(?:\bbij|\baan|\bvan|\bnaar|\bdoor)\s+(.+?)(?=\s(?:op|om|met|via|is|zijn|voor)\s|[,;!]|\.(?=\s*(?:$|saldo|je|jouw|nieuw|het|bekijk))|\s[-–]\s|\s€|$)/i.exec(s.slice(0, sIdx >= 0 && sIdx > tx.i ? sIdx : s.length));
   if (m) name = m[1].trim();
   if (!name) { const rest = /^\s*([A-Za-zÀ-ÿ][^.,;!€]{1,50})/.exec(s.slice(tx.end)); if (rest && !/^(is|zijn|op|om|af|bij)\b/i.test(rest[1])) name = rest[1].trim(); }
-  if (!name || /^(je|jouw|uw|rekening|betaalrekening)\b/i.test(name)) name = title && !/^ing\b/i.test(title.trim()) ? title.trim() : 'ING-melding';
+  if (!name || /^(je|jouw|uw|rekening|betaalrekening)\b/i.test(name)) {
+    // geen "bij/aan/van": neem de meldingstekst zonder bedragen en standaardwoorden
+    const clean = String(text).replace(AMT, ' ').replace(/\b(je hebt|er is|er zijn|is|zijn|betaald|afgeschreven|bijgeschreven|ontvangen|met je (pas|telefoon|kaart)|via|op je rekening|van je rekening|bedrag|euro)\b/gi, ' ').replace(/[-–:|]+/g, ' ').replace(/\s+/g, ' ').trim();
+    name = clean.length > 2 ? clean : title && !/^ing\b/i.test(title.trim()) ? title.trim() : 'ING-melding';
+  }
   return { amount, name: name.slice(0, 60), balance };
 }
