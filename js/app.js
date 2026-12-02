@@ -286,7 +286,8 @@ function viewCat() {
   const expected = !future && !isNow ? [] : A.expectedItems(S.txs, S.settings, t0, expFrom > ws ? expFrom : ws, we);
   const proj = (future || isNow) ? A.projectTo(S.txs, SP(), t0, we) : null;
   const row = r => {
-    const tap = future || isNow ? ` role="button" tabindex="0" data-act="ovEdit" data-cat="${r.c.id}" data-ws="${ws}" data-auto="${r.auto}"` : '';
+    const tap = future ? ` role="button" tabindex="0" data-act="ovEdit" data-cat="${r.c.id}" data-ws="${ws}" data-auto="${r.auto}"`
+      : ` role="button" tabindex="0" data-act="catList" data-cat="${r.c.id}" data-from="${ws}" data-to="${we}"${isNow ? ` data-ws="${ws}" data-auto="${r.auto}"` : ''}`;
     const aTag = r.ov != null ? ' <span class="tag acc">aangepast</span>' : '';
     if (future) return `<div class="catrow tap"${tap}><div class="ct"><span>${esc(r.c.name)}${aTag}</span><span class="n"><b>± ${eur(r.avg + r.plan)}</b>${r.plan ? ` <span class="muted">· ${eur(r.plan)} gepland</span>` : ''}</span></div><div class="cbar exp"><i style="width:${r.avg / max * 100}%"></i>${r.plan ? `<b class="pl" style="left:${r.avg / max * 100}%;width:${r.plan / max * 100}%"></b>` : ''}</div></div>`;
     const over = r.now > r.avg * 1.1 && r.now - r.avg > 500;
@@ -306,7 +307,7 @@ function viewCat() {
       ${proj ? `<div class="stat"><span>Saldo eind van de week</span><b class="n ${proj.amount < 0 ? 'neg' : 'acc'}">${eur(proj.amount)}</b><span>verwacht op zo ${fmtShort(we)}</span></div>` : ''}
     </div>
     ${!future && !hasData ? `<div class="warn">Er zijn nog geen bankgegevens van deze week. Lees een nieuw ING-bestand in om hem te vullen.</div>` : partial ? `<p class="small muted">Bankgegevens tot en met ${fmtShort(lastBank)}.</p>` : ''}
-    <section class="daycard" style="margin-top:14px"><header><span>Per categorie</span></header>${rows.map(row).join('')}${future ? `<p class="small muted legend"><i class="exp"></i> verwacht${totPlan ? ' <i class="pl"></i> gepland' : ''} · tik op een regel om aan te passen</p>` : `<p class="small muted legend"><i></i> deze week <s></s> gemiddelde week <i class="over"></i> boven gemiddeld${isNow ? ' · tik om aan te passen' : ''}</p>`}</section>
+    <section class="daycard" style="margin-top:14px"><header><span>Per categorie</span></header>${rows.map(row).join('')}${future ? `<p class="small muted legend"><i class="exp"></i> verwacht${totPlan ? ' <i class="pl"></i> gepland' : ''} · tik op een regel om aan te passen</p>` : `<p class="small muted legend"><i></i> deze week <s></s> gemiddelde week <i class="over"></i> boven gemiddeld · tik op een regel voor de boekingen</p>`}</section>
     ${planSection(ws, we, lastBank, future || isNow, future ? A.addDays(ws, 5) : t0, cyc)}
     <section class="daycard"><header><span>Vaste lasten en inkomsten</span></header>${fixedList ? `<div class="list">${fixedList}</div>` : '<p class="small muted" style="margin:8px 0 10px">Geen vaste lasten deze week.</p>'}</section>
   </div>`;
@@ -335,7 +336,7 @@ function viewMonth() {
   const row = r => {
     if (future) return `<div class="catrow"><div class="ct"><span>${esc(r.c.name)}${r.peak ? ' <span class="tag acc">piek</span>' : ''}</span><span class="n"><b>± ${eur(r.exp)}</b>${r.plan ? ` <span class="muted">· ${eur(r.plan)} gepland</span>` : r.peak ? ` <span class="muted">/ gem. ${eur(r.avg)}</span>` : ''}</span></div><div class="cbar exp"><i style="width:${(r.exp - r.plan) / max * 100}%"></i>${r.plan ? `<b class="pl" style="left:${(r.exp - r.plan) / max * 100}%;width:${r.plan / max * 100}%"></b>` : ''}${r.peak ? `<s style="left:${r.avg / max * 100}%"></s>` : ''}</div></div>`;
     const over = r.now > r.avg * 1.1 && r.now - r.avg > 2000;
-    return `<div class="catrow"><div class="ct"><span>${esc(r.c.name)}${r.peak ? ' <span class="tag acc">piek</span>' : ''}</span><span class="n"><b class="${over ? 'neg' : ''}">${eur(r.now)}</b> <span class="muted">/ ${r.peak ? '± ' + eur(r.exp) : 'gem. ' + eur(r.avg)}</span></span></div>
+    return `<div class="catrow tap" role="button" tabindex="0" data-act="catList" data-cat="${r.c.id}" data-from="${ms}" data-to="${me}"><div class="ct"><span>${esc(r.c.name)}${r.peak ? ' <span class="tag acc">piek</span>' : ''}</span><span class="n"><b class="${over ? 'neg' : ''}">${eur(r.now)}</b> <span class="muted">/ ${r.peak ? '± ' + eur(r.exp) : 'gem. ' + eur(r.avg)}</span></span></div>
       <div class="cbar"><i class="${over ? 'over' : ''}" style="width:${r.now / max * 100}%"></i><s style="left:${(r.peak ? r.exp : r.avg) / max * 100}%"></s></div></div>`;
   };
   const items = [...bankFixed.map(t => ({ ...t, exp: false })), ...expected.map(e => ({ ...e, exp: true }))].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
@@ -421,9 +422,10 @@ function viewYear() {
   const max = Math.max(...rows.map(r => Math.max(r.val, r.prev || 0)), 1);
   const row = r => {
     if (future) return `<div class="catrow"><div class="ct"><span>${esc(r.c.name)}</span><span class="n"><b>± ${eur(r.val)}</b></span></div><div class="cbar exp"><i style="width:${r.val / max * 100}%"></i></div></div>`;
-    if (isNow) return `<div class="catrow"><div class="ct"><span>${esc(r.c.name)}</span><span class="n"><b>${eur(r.now)}</b> <span class="muted">/ ± ${eur(r.val)}</span></span></div><div class="cbar"><i style="width:${r.now / max * 100}%"></i><s style="left:${r.val / max * 100}%"></s></div></div>`;
+    const tap = ` role="button" tabindex="0" data-act="catList" data-cat="${r.c.id}" data-from="${y}-01-01" data-to="${y}-12-31"`;
+    if (isNow) return `<div class="catrow tap"${tap}><div class="ct"><span>${esc(r.c.name)}</span><span class="n"><b>${eur(r.now)}</b> <span class="muted">/ ± ${eur(r.val)}</span></span></div><div class="cbar"><i style="width:${r.now / max * 100}%"></i><s style="left:${r.val / max * 100}%"></s></div></div>`;
     const over = r.prev != null && r.val > r.prev * 1.1 && r.val - r.prev > 10000;
-    return `<div class="catrow"><div class="ct"><span>${esc(r.c.name)}</span><span class="n"><b class="${over ? 'neg' : ''}">${eur(r.val)}</b>${r.prev != null ? ` <span class="muted">/ ${y - 1}: ${eur(r.prev)}</span>` : ''}</span></div><div class="cbar"><i class="${over ? 'over' : ''}" style="width:${r.val / max * 100}%"></i>${r.prev != null ? `<s style="left:${r.prev / max * 100}%"></s>` : ''}</div></div>`;
+    return `<div class="catrow tap"${tap}><div class="ct"><span>${esc(r.c.name)}</span><span class="n"><b class="${over ? 'neg' : ''}">${eur(r.val)}</b>${r.prev != null ? ` <span class="muted">/ ${y - 1}: ${eur(r.prev)}</span>` : ''}</span></div><div class="cbar"><i class="${over ? 'over' : ''}" style="width:${r.val / max * 100}%"></i>${r.prev != null ? `<s style="left:${r.prev / max * 100}%"></s>` : ''}</div></div>`;
   };
   // per maand: staaf = uitgaven, streepje = inkomsten
   const mmax = Math.max(...figs.map(f => Math.max(f.inc, f.out)), 1);
@@ -536,6 +538,19 @@ function planSheet(id, defDate) {
   };
   const del = $('#sheet [data-act=planDel]');
   if (del) del.onclick = async () => { await store.put({ ...p, deleted: true }); closeSheet(); toast('Verwijderd'); };
+}
+
+// Boekingen van één categorie in een periode (tik op een categorie in Week, Maand of Jaar)
+function catSheet(cat, from, to, ws, auto) {
+  const list = A.effective(S.txs).filter(t => t.category === cat && t.date >= from && t.date <= to && t.amount < 0)
+    .sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+  const tot = list.reduce((a, t) => a - t.amount, 0);
+  const period = from.slice(5) === '01-01' && to.slice(5) === '12-31' ? from.slice(0, 4) : from.slice(8) === '01' && A.addDays(to, 1).slice(8) === '01' ? MONTHS_LONG[Number(from.slice(5, 7)) - 1] + ' ' + from.slice(0, 4) : `week ${A.isoWeek(from)} · ${fmtShort(from)} – ${fmtShort(to)}`;
+  openSheet(`<div class="hd"><h2 style="margin:0">${esc(catById(cat).name)}</h2><button class="iconbtn" data-act="close" aria-label="Sluiten">×</button></div>
+  <p class="muted" style="margin-top:0">${esc(period)} · ${list.length} ${list.length === 1 ? 'boeking' : 'boekingen'} · <b class="n">${eur(tot)}</b></p>
+  ${list.length ? `<div class="list catlist">${list.map(txRow).join('')}</div><p class="small muted">Tik op een boeking om de naam of categorie te wijzigen.</p>` : '<p class="muted">Geen boekingen in deze periode.</p>'}
+  ${ws ? `<button class="btn ghost wide" data-act="ovEdit" data-cat="${cat}" data-ws="${ws}" data-auto="${auto}" style="margin-top:10px">Verwachting voor deze week aanpassen</button>` : ''}`);
+  S.catArgs = [cat, from, to, ws, auto];
 }
 
 function ovrSheet(cat, ws, auto) {
@@ -791,7 +806,7 @@ Vraag: waar zouden wij op kunnen besparen zonder dat het leven minder leuk wordt
 
 // ---------- vellen (invoer en bewerken) ----------
 function openSheet(html) { $('#sheet').innerHTML = `<div class="sheet" data-act="closeBg"><div role="dialog" aria-modal="true">${html}</div></div>`; const f = $('#sheet input:not([type=hidden]):not([hidden])'); if (f && !matchMedia('(pointer:coarse)').matches) f.focus(); }
-function closeSheet() { if (!$('#sheet').innerHTML) return; $('#sheet').innerHTML = ''; render(); }
+function closeSheet() { if (!$('#sheet').innerHTML) return; $('#sheet').innerHTML = ''; render(); if (S.reopen) { const f = S.reopen; S.reopen = null; f(); } }
 
 function recentCats() {
   const n = {}; for (const t of S.txs.filter(t => t.source === 'manual').slice(-60)) n[t.category] = (n[t.category] || 0) + 1;
@@ -1073,6 +1088,7 @@ document.addEventListener('click', async e => {
   if (a === 'sub' && el.dataset.sub === 'lijst') { S.tab = 'lijst'; S.sub = null; window.scrollTo(0, 0); return render(); }
   if (a === 'sub') { S.tab = 'meer'; S.sub = el.dataset.sub || null; S.importResult = ''; window.scrollTo(0, 0); return render(); }
   if (a === 'cardswap') { const cs = [...new Set(S.txs.map(cardOf).filter(Boolean))].sort(); const cur = cs.map(c => whoOf({ notes: 'Pasvolgnr: ' + c })); const map = {}; cs.forEach((c, i) => { map[c] = cur[i] === 0 ? 1 : 0; }); await saveSettings({ cards: map }); toast('Passen omgewisseld'); return render(); }
+  if (a === 'catList') return catSheet(el.dataset.cat, el.dataset.from, el.dataset.to, el.dataset.ws || '', Number(el.dataset.auto || 0));
   if (a === 'ovEdit') return ovrSheet(el.dataset.cat, el.dataset.ws, Number(el.dataset.auto));
   if (a === 'copyJs') { try { await navigator.clipboard.writeText(S.taskerJs); toast('Code gekopieerd'); } catch { toast('Kopiëren lukte niet, open "Code bekijken"'); } return; }
   if (a === 'dlTask') { const blob = new Blob([taskerXml(S.taskerJs)], { type: 'text/xml' }); const l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = 'Finances_ING_melding.tsk.xml'; document.body.appendChild(l); l.click(); l.remove(); toast('Taak gedownload'); return; }
@@ -1086,7 +1102,7 @@ document.addEventListener('click', async e => {
   if (a === 'filter') { S.filter = el.dataset.f; return render(); }
   if (a === 'fm') { S.fmonths = Number(el.dataset.n); return render(); }
   if (a === 'range') { S.range = Number(el.dataset.n); return render(); }
-  if (a === 'edit') return editSheet(el.dataset.id);
+  if (a === 'edit') { if (el.closest('.catlist') && S.catArgs) { const args = S.catArgs; S.reopen = () => catSheet(...args); } return editSheet(el.dataset.id); }
   if (a === 'group') return groupSheet(el.dataset.key);
   if (a === 'tip') return tipSheet(el.dataset.tip);
   if (a === 'toIndelen') { S.tab = 'lijst'; S.sub = null; S.filter = 'indelen'; return render(); }
@@ -1143,7 +1159,7 @@ document.addEventListener('keydown', e => {
   if (swipeTab() && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !/input|select|textarea/i.test(document.activeElement?.tagName || '')) { step(e.key === 'ArrowRight' ? 1 : -1); return; } if (e.key === 'Escape') closeSheet(); });
 
 let pending = false;
-store.onChange(() => { if (pending) return; pending = true; requestAnimationFrame(async () => { pending = false; const { settings, txs, plans, ovr } = await store.all(); S.settings = settings; S.txs = txs; S.plans = plans; S.ovr = ovr; if (!$('#sheet').innerHTML) render(); }); });
+store.onChange(() => { if (pending) return; pending = true; requestAnimationFrame(async () => { pending = false; const { settings, txs, plans, ovr } = await store.all(); S.settings = settings; S.txs = txs; S.plans = plans; S.ovr = ovr; if (!$('#sheet').innerHTML) render(); else if ($('#sheet .catlist') && S.catArgs) { render(); catSheet(...S.catArgs); } }); });
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
