@@ -929,18 +929,58 @@ async function renderSync() {
   } catch (e) { box.innerHTML = `<p class="neg">Synchronisatie niet bereikbaar: ${esc(e.message)}</p>`; }
 }
 
+// Eén JavaScriptlet-actie voor Tasker: leest titel en tekst van de melding en zet ze in het postvak
+function taskerJs(url) {
+  return `var t = '', m = '';
+try { t = local('evtprm2') || ''; m = local('evtprm3') || ''; } catch (e) {}
+if (!t && typeof evtprm2 !== 'undefined') t = evtprm2;
+if (!m && typeof evtprm3 !== 'undefined') m = evtprm3;
+var x = new XMLHttpRequest();
+x.open('POST', '${url}', false);
+x.setRequestHeader('Content-Type', 'application/json');
+x.send(JSON.stringify({ fields: { t: { stringValue: String(t) }, m: { stringValue: String(m) }, at: { stringValue: String(Date.now()) } } }));
+if (x.status == 200) flash('Toegevoegd aan Finances: ' + m);
+else flash('Finances: fout ' + x.status + ' ' + String(x.responseText).slice(0, 120));`;
+}
+function taskerXml(js) {
+  const ms = Date.now();
+  const x = v => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<TaskerData sr="" dvi="1" tv="6.3.13">
+	<Task sr="task901">
+		<cdate>${ms}</cdate>
+		<edate>${ms}</edate>
+		<id>901</id>
+		<nme>Finances ING-melding</nme>
+		<pri>100</pri>
+		<Action sr="act0" ve="7">
+			<code>129</code>
+			<Str sr="arg0" ve="3">${x(js)}</Str>
+			<Str sr="arg1" ve="3"/>
+			<Int sr="arg2" val="1"/>
+			<Int sr="arg3" val="45"/>
+		</Action>
+	</Task>
+</TaskerData>
+`;
+}
+
 async function renderTasker() {
   const box = $('#taskerBox'); if (!box) return;
   let info = null;
   try { const F = await import('./sync-firebase.js'); if (F.configured()) info = await F.inboxInfo(); } catch (e) { console.warn(e); }
   if (!info) { box.innerHTML = `<h3 style="margin-top:0">Eerst Samen gebruiken instellen</h3><p class="muted">Het postvak hoort bij jullie gedeelde opslag. Stel eerst Meer › Samen gebruiken in, dan verschijnt hier wat je in Tasker zet.</p><button class="btn small" data-act="sub" data-sub="samen">Naar Samen gebruiken</button>`; return; }
   const url = `https://firestore.googleapis.com/v1/projects/${info.projectId}/databases/(default)/documents/households/${info.hid}/inbox/${info.inboxKey}/items?key=${info.apiKey}`;
-  const body = '{"fields":{"t":{"stringValue":"%titel"},"m":{"stringValue":"%tekst"},"at":{"stringValue":"%TIMEMS"}}}';
-  const blk = (id, label, v) => `<p class="small" style="margin:12px 0 4px"><b>${label}</b></p><pre class="box" id="${id}" style="white-space:pre-wrap;word-break:break-all;font-size:12.5px;margin:0">${esc(v)}</pre><button class="btn small ghost" data-act="copyEl" data-el="${id}" style="margin-top:6px">Kopiëren</button>`;
-  box.innerHTML = `<h3 style="margin-top:0">Dit zet je in Tasker (HTTP Request)</h3>
-    <p class="small muted" style="margin:0">Methode <b>POST</b>, header <b>Content-Type:application/json</b>.</p>
-    ${blk('tUrl', 'URL', url)}${blk('tBody', 'Body', body)}
-    <p class="small muted">In de URL zit een geheime sleutel: alleen met die sleutel kan Tasker iets in jullie postvak zetten. Deel hem niet.</p>`;
+  S.taskerJs = taskerJs(url);
+  box.innerHTML = `<h3 style="margin-top:0">Zo stel je Tasker in</h3>
+    <ol class="small" style="padding-left:18px;margin:0 0 10px">
+      <li>Tik hieronder op <b>Code kopiëren</b>.</li>
+      <li>Open in Tasker de taak die bij je ING-profiel hoort en verwijder alle acties.</li>
+      <li>Tik op <b>+</b> › <b>Code</b> › <b>JavaScriptlet</b>, plak de code bij Code en ga terug.</li>
+      <li>Druk op ▶ om te testen. Je ziet "Toegevoegd aan Finances" of een foutcode.</li>
+    </ol>
+    <button class="btn" data-act="copyJs">Code kopiëren</button> <button class="btn ghost" data-act="dlTask">Of: taak downloaden</button>
+    <p class="small muted">De code stuurt de ING-melding naar jullie eigen postvak. Er zit een geheime sleutel in: deel hem niet.</p>
+    <details><summary class="small muted">Code bekijken</summary><pre class="box" style="white-space:pre-wrap;word-break:break-all;font-size:12px">${esc(S.taskerJs)}</pre></details>`;
 }
 
 async function startSync() {
@@ -1007,6 +1047,8 @@ document.addEventListener('click', async e => {
   if (a === 'sub') { S.tab = 'meer'; S.sub = el.dataset.sub || null; S.importResult = ''; window.scrollTo(0, 0); return render(); }
   if (a === 'cardswap') { const cs = [...new Set(S.txs.map(cardOf).filter(Boolean))].sort(); const cur = cs.map(c => whoOf({ notes: 'Pasvolgnr: ' + c })); const map = {}; cs.forEach((c, i) => { map[c] = cur[i] === 0 ? 1 : 0; }); await saveSettings({ cards: map }); toast('Passen omgewisseld'); return render(); }
   if (a === 'ovEdit') return ovrSheet(el.dataset.cat, el.dataset.ws, Number(el.dataset.auto));
+  if (a === 'copyJs') { try { await navigator.clipboard.writeText(S.taskerJs); toast('Code gekopieerd'); } catch { toast('Kopiëren lukte niet, open "Code bekijken"'); } return; }
+  if (a === 'dlTask') { const blob = new Blob([taskerXml(S.taskerJs)], { type: 'text/xml' }); const l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = 'Finances_ING_melding.tsk.xml'; document.body.appendChild(l); l.click(); l.remove(); toast('Taak gedownload'); return; }
   if (a === 'copyEl') { try { await navigator.clipboard.writeText($('#' + el.dataset.el).textContent); toast('Gekopieerd'); } catch { toast('Kopiëren lukte niet, selecteer de tekst zelf'); } return; }
   if (a === 'copyUrl') { try { await navigator.clipboard.writeText($('#tUrl').textContent); toast('Link gekopieerd'); } catch { toast('Kopiëren lukte niet, selecteer de link zelf'); } return; }
   if (a === 'planAdd') return planSheet(null, el.dataset.d);
