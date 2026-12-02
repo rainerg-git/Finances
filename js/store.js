@@ -1,3 +1,4 @@
+import { applyCategories } from './categories.js';
 // Lokale opslag (IndexedDB) met een aparte synchronisatielaag.
 // Alle gegevens zijn "documenten": transacties (tx_...) en instellingen (settings).
 // De synclaag krijgt elke lokale wijziging door en kan wijzigingen van de partner terugzetten.
@@ -35,6 +36,7 @@ function emit(src) { for (const f of listeners) f(src); }
 export async function all() {
   const docs = await tx('docs', 'readonly', s => s.getAll());
   const settings = { ...DEFAULT_SETTINGS, ...(docs.find(d => d.id === 'settings') || {}) };
+  applyCategories(settings);
   const txs = docs.filter(d => d.id.startsWith('tx_') || d.id.startsWith('ing_') || d.id.startsWith('m_'));
   // geplande uitgaven (vooruit ingevoerd), los van de bankboekingen
   const plans = docs.filter(d => d.id.startsWith('plan_') && !d.deleted);

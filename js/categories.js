@@ -25,6 +25,18 @@ export const CATEGORIES = [
   { id: 'intern', name: 'Eigen overboeking', type: 'intern' },
 ];
 
+// Standaardlijst; eigen categorieën en andere namen komen uit de gedeelde instellingen
+const BUILTIN = CATEGORIES.map(c => ({ ...c }));
+export const CAT_TYPES = [['variabel', 'Dagelijkse uitgaven'], ['genieten', 'Genieten'], ['vast', 'Vaste lasten'], ['inkomen', 'Inkomsten'], ['sparen', 'Sparen']];
+export function applyCategories(settings = {}) {
+  const names = settings.catNames || {};
+  const list = BUILTIN.map(c => ({ ...c, name: names[c.id] || c.name }));
+  const custom = (settings.customCats || []).filter(c => !c.deleted && c.id && c.name).map(c => ({ id: c.id, name: c.name, type: c.type || 'variabel', custom: true }));
+  list.splice(list.findIndex(c => c.id === 'overig'), 0, ...custom);
+  CATEGORIES.length = 0; CATEGORIES.push(...list);
+}
+export const builtinName = id => BUILTIN.find(c => c.id === id)?.name;
+
 export const catById = id => CATEGORIES.find(c => c.id === id) || CATEGORIES.find(c => c.id === 'overig');
 
 // Standaardregels: [categorie, patroon op naam + mededelingen]

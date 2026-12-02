@@ -1,7 +1,7 @@
 // Finances: de app zelf (schermen en bediening)
 import * as store from './store.js';
 import { parseIng, hash } from './ing.js';
-import { CATEGORIES, catById, categorize, payeeKey } from './categories.js';
+import { CATEGORIES, catById, categorize, payeeKey, applyCategories, CAT_TYPES, builtinName } from './categories.js';
 import * as A from './analysis.js';
 
 const $ = s => document.querySelector(s);
@@ -108,7 +108,7 @@ const ovrOf = (ws, cat) => (S.ovr || []).find(o => o.week === ws && o.category =
 const visible = () => A.effective(S.txs).filter(t => t.source !== 'manual');
 const people = () => S.settings.people;
 const whoLabel = w => w === 'samen' ? 'samen' : w === 0 || w === 1 ? people()[w] : '';
-const saveSettings = patch => { S.settings = { ...S.settings, ...patch }; return store.put(S.settings); };
+const saveSettings = patch => { S.settings = { ...S.settings, ...patch }; applyCategories(S.settings); return store.put(S.settings); };
 const activeAlerts = () => A.alerts(S.txs, S.settings, today()).filter(a => !(S.settings.dismissed || []).includes(a.id));
 
 // ---------- grafieken ----------
@@ -553,6 +553,44 @@ function catSheet(cat, from, to, ws, auto) {
   S.catArgs = [cat, from, to, ws, auto];
 }
 
+const newCatId = () => 'c_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+function catEditSheet(id) {
+  const c = id ? CATEGORIES.find(x => x.id === id) : null;
+  const custom = !c || c.custom;
+  const used = c ? S.txs.filter(t => !t.deleted && t.category === c.id).length : 0;
+  openSheet(`<div class="hd"><h2 style="margin:0">${c ? 'Categorie aanpassen' : 'Nieuwe categorie'}</h2><button class="iconbtn" data-act="close" aria-label="Sluiten">×</button></div>
+  <form id="catF"><div class="field"><label for="k_name">Naam</label><input id="k_name" value="${esc(c ? c.name : '')}" placeholder="bijvoorbeeld Huisdieren" required></div>
+  ${custom ? `<div class="field"><label for="k_type">Soort</label><select id="k_type">${CAT_TYPES.map(([v, l]) => `<option value="${v}" ${(c ? c.type : 'variabel') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+  <p class="small muted" style="margin-top:-4px">Dagelijkse uitgaven en Genieten zie je terug in Week, Maand en Jaar, met een gemiddelde en verwachting.</p>` : `<p class="small muted">Standaardnaam: ${esc(builtinName(c.id))}.</p>`}
+  <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn">Opslaan</button>${c && custom ? `<button type="button" class="btn danger" id="k_del">Verwijderen</button>` : ''}${c && !custom && builtinName(c.id) !== c.name ? '<button type="button" class="btn ghost" id="k_reset">Standaardnaam</button>' : ''}</div>
+  ${c && custom && used ? `<p class="small muted">${used} ${used === 1 ? 'boeking staat' : 'boekingen staan'} in deze categorie. Bij verwijderen komen ze onder Overig.</p>` : ''}</form>`);
+  $('#catF').onsubmit = async e => {
+    e.preventDefault();
+    const name = $('#k_name').value.trim(); if (!name) return;
+    if (custom) {
+      const list = [...(S.settings.customCats || [])];
+      const i = c ? list.findIndex(x => x.id === c.id) : -1;
+      const item = { id: c ? c.id : newCatId(), name, type: $('#k_type').value };
+      if (i >= 0) list[i] = item; else list.push(item);
+      await saveSettings({ customCats: list });
+    } else {
+      const catNames = { ...(S.settings.catNames || {}) };
+      if (name === builtinName(c.id)) delete catNames[c.id]; else catNames[c.id] = name;
+      await saveSettings({ catNames });
+    }
+    closeSheet(); toast(c ? 'Opgeslagen' : 'Categorie toegevoegd');
+  };
+  const del = $('#k_del');
+  if (del) del.onclick = async () => {
+    const moved = S.txs.filter(t => !t.deleted && t.category === c.id).map(t => ({ ...t, category: 'overig', sure: false }));
+    S.settings = { ...S.settings, customCats: (S.settings.customCats || []).map(x => x.id === c.id ? { ...x, deleted: true } : x), rules: (S.settings.rules || []).filter(r => r.category !== c.id) };
+    applyCategories(S.settings);
+    await store.put([...moved, S.settings]); closeSheet(); toast('Categorie verwijderd');
+  };
+  const rs = $('#k_reset');
+  if (rs) rs.onclick = async () => { const catNames = { ...(S.settings.catNames || {}) }; delete catNames[c.id]; await saveSettings({ catNames }); closeSheet(); };
+}
+
 function ovrSheet(cat, ws, auto) {
   const o = ovrOf(ws, cat);
   openSheet(`<div class="hd"><h2 style="margin:0">${esc(catById(cat).name)}</h2><button class="iconbtn" data-act="close" aria-label="Sluiten">×</button></div>
@@ -704,6 +742,7 @@ function viewMore() {
     ['Samen en instellingen', [
       ['tasker', 'Automatisch via ING-meldingen', S.settings.pushLog?.length ? `laatste melding ${fmtShort(S.settings.pushLog[0].at.slice(0, 10))}` : 'met Tasker op Android'],
       ['samen', 'Samen gebruiken', S.sync === 'lokaal' || !S.sync ? 'nog niet ingesteld, alleen op dit apparaat' : S.sync],
+      ['categorieen', 'Categorieën', `${CATEGORIES.filter(c => c.custom).length ? CATEGORIES.filter(c => c.custom).length + ' eigen, ' : ''}toevoegen en hernoemen`],
       ['namen', 'Namen', people().join(' en ')],
       ['backup', 'Back-up', 'opslaan of terugzetten'],
       ['wissen', 'Alles wissen op dit apparaat', '', 'neg'],
@@ -768,6 +807,12 @@ const SUBS = {
   samen() {
     return back('Samen gebruiken') + `<div class="card" id="syncBox"><p class="muted">Bezig…</p></div>`;
   },
+  categorieen() {
+    const grp = CAT_TYPES.map(([type, label]) => [label, CATEGORIES.filter(c => (c.type === type || (type === 'variabel' && ['onvoorzien'].includes(c.type)) || (type === 'sparen' && c.type === 'intern')))]);
+    return back('Categorieën') + `<button class="btn wide" data-act="catNew" style="margin-bottom:6px">+ Nieuwe categorie</button>
+    ${grp.map(([h, list]) => `<p class="grp">${h}</p><div class="card menu">${list.map(c => `<button class="row" data-act="catEdit" data-id="${c.id}"><span class="l"><span class="t">${esc(c.name)}${c.custom ? ' <span class="tag acc">eigen</span>' : ''}</span>${!c.custom && builtinName(c.id) !== c.name ? `<em>was: ${esc(builtinName(c.id))}</em>` : ''}</span><span class="muted">›</span></button>`).join('')}</div>`).join('')}
+    <p class="small muted">Eigen categorieën en andere namen gelden voor jullie allebei. Een boeking zet je in een categorie via de boeking zelf; vink daar "Alles van … zo indelen" aan, dan onthoudt de app het voor die winkel.</p>`;
+  },
   namen() {
     return back('Namen') + `<div class="card"><form id="nameForm"><div class="field"><label for="p0">Persoon 1</label><input id="p0" value="${esc(people()[0])}"></div><div class="field"><label for="p1">Persoon 2</label><input id="p1" value="${esc(people()[1])}"></div>
       <div class="field"><span class="lbl">Wie gebruikt dit apparaat?</span><div class="chips">${[0, 1].map(i => `<label class="chip ${S.me === i ? 'on' : ''}"><input type="radio" name="me" value="${i}" ${S.me === i ? 'checked' : ''} hidden>${esc(people()[i])}</label>`).join('')}</div></div><button class="btn">Opslaan</button></form></div>`;
@@ -827,16 +872,24 @@ function editSheet(id) {
   <form id="editF">
     <div class="field"><label for="x_name">Naam</label><input id="x_name" value="${esc(t.label || nice(t.name))}" placeholder="${esc(t.name)}"></div>
     <label class="small" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px"><input type="checkbox" id="x_alias" style="width:auto" checked> Altijd zo noemen, ook eerdere en nieuwe boekingen van “${esc(nameKey(t.name))}”</label>
-    <div class="field"><label for="x_cat">Categorie</label><select id="x_cat">${CATEGORIES.map(c => `<option value="${c.id}" ${c.id === t.category ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+    <div class="field"><label for="x_cat">Categorie</label><select id="x_cat">${CATEGORIES.map(c => `<option value="${c.id}" ${c.id === t.category ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new">+ Nieuwe categorie…</option></select></div>
     ${t.source === 'ing' ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px"><input type="checkbox" id="x_rule" style="width:auto" checked> Alles van “${esc(payeeKey(t.name) || t.name)}” zo indelen</label>` : ''}
+    <div class="field" id="x_newbox" hidden><label for="x_newcat">Naam nieuwe categorie</label><input id="x_newcat" placeholder="bijvoorbeeld Huisdieren"></div>
     <div class="field"><label for="x_who">Wie</label><select id="x_who"><option value="">onbekend</option>${[0, 1, 'samen'].map(w => `<option value="${w}" ${String(w) === String(t.who) ? 'selected' : ''}>${esc(whoLabel(w))}</option>`).join('')}</select></div>
     <div class="field"><label for="x_note">Notitie</label><input id="x_note" value="${esc(t.note || '')}"></div>
     <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn">Opslaan</button>${t.source === 'manual' ? '<button type="button" class="btn danger" data-act="delTx">Verwijderen</button>' : ''}</div>
   </form>`);
+  $('#x_cat').onchange = () => { const n = $('#x_cat').value === '__new'; $('#x_newbox').hidden = !n; if (n) $('#x_newcat').focus(); };
   $('#editF').addEventListener('submit', async e => {
     e.preventDefault();
     const w = $('#x_who').value; const who = w === '' ? '' : w === 'samen' ? 'samen' : Number(w);
-    const cat = $('#x_cat').value;
+    let cat = $('#x_cat').value;
+    if (cat === '__new') {
+      const nm = $('#x_newcat').value.trim(); if (!nm) return toast('Geef de nieuwe categorie een naam');
+      cat = newCatId();
+      S.settings = { ...S.settings, customCats: [...(S.settings.customCats || []), { id: cat, name: nm, type: t.amount > 0 ? 'inkomen' : 'variabel' }] };
+      applyCategories(S.settings);
+    }
     const upd = [{ ...t, category: cat, who, note: $('#x_note').value.trim(), sure: true }];
     // naam: als afspraak voor iedereen met dezelfde naam (gedeeld via de instellingen), of alleen deze boeking
     const nm = $('#x_name').value.trim(), cur = t.label || nice(t.name);
@@ -854,7 +907,7 @@ function editSheet(id) {
       for (const o of S.txs) if (o.id !== t.id && o.source === 'ing' && (payeeKey(o.name) || o.name.toLowerCase()) === key && o.category !== cat && !o.manualCat) upd.push({ ...o, category: cat, sure: true });
       S.settings = { ...S.settings, rules };
     }
-    if (aliasChanged || $('#x_rule')?.checked) upd.push(S.settings);
+    if (aliasChanged || $('#x_rule')?.checked || $('#x_cat').value === '__new') upd.push(S.settings);
     upd[0].manualCat = true;
     const nTx = upd.filter(d => d.id !== 'settings').length;
     await store.put(upd); closeSheet(); toast(aliasChanged ? 'Naam onthouden, ook voor de andere boekingen' : nTx > 1 ? `${nTx} boekingen ingedeeld` : 'Opgeslagen');
@@ -1088,6 +1141,8 @@ document.addEventListener('click', async e => {
   if (a === 'sub' && el.dataset.sub === 'lijst') { S.tab = 'lijst'; S.sub = null; window.scrollTo(0, 0); return render(); }
   if (a === 'sub') { S.tab = 'meer'; S.sub = el.dataset.sub || null; S.importResult = ''; window.scrollTo(0, 0); return render(); }
   if (a === 'cardswap') { const cs = [...new Set(S.txs.map(cardOf).filter(Boolean))].sort(); const cur = cs.map(c => whoOf({ notes: 'Pasvolgnr: ' + c })); const map = {}; cs.forEach((c, i) => { map[c] = cur[i] === 0 ? 1 : 0; }); await saveSettings({ cards: map }); toast('Passen omgewisseld'); return render(); }
+  if (a === 'catNew') return catEditSheet(null);
+  if (a === 'catEdit') return catEditSheet(el.dataset.id);
   if (a === 'catList') return catSheet(el.dataset.cat, el.dataset.from, el.dataset.to, el.dataset.ws || '', Number(el.dataset.auto || 0));
   if (a === 'ovEdit') return ovrSheet(el.dataset.cat, el.dataset.ws, Number(el.dataset.auto));
   if (a === 'copyJs') { try { await navigator.clipboard.writeText(S.taskerJs); toast('Code gekopieerd'); } catch { toast('Kopiëren lukte niet, open "Code bekijken"'); } return; }
