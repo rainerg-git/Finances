@@ -66,9 +66,18 @@ export function textOf(t) {
 }
 
 // userRules: [{ match: 'albert heijn', category: 'boodschappen' }], gaan voor standaardregels
+// Eigen regels: { match: naam, text?: woord in de omschrijving, category }.
+// Regels met een woord uit de omschrijving gaan voor regels op alleen de naam.
+export function ruleFor(t, userRules = []) {
+  const name = (t.name || '').toLowerCase(), notes = (t.notes || '').toLowerCase();
+  const hit = r => r.category && (!r.match || name.includes(r.match.toLowerCase()) || (payeeKey(t.name) || name) === r.match);
+  return userRules.find(r => r.text && notes.includes(r.text.toLowerCase()) && hit(r)) || userRules.find(r => !r.text && r.match && hit(r)) || null;
+}
+
 export function categorize(t, userRules = []) {
   const name = (t.name || '').toLowerCase();
-  for (const r of userRules) if (r.match && name.includes(r.match.toLowerCase())) return { category: r.category, sure: true };
+  const r = ruleFor(t, userRules);
+  if (r) return { category: r.category, sure: true };
   if (t.roundup) return { category: 'sparen', sure: true };
   if (t.kind === 'Geldautomaat') return { category: 'contant', sure: true };
   const txt = textOf(t);

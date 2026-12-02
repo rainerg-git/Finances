@@ -144,3 +144,10 @@ test('prognose loopt gelijk met het echte verloop, ook met wisselend salaris en 
   assert.ok(Math.abs(model - real) < 30000, `model ${model} vs echt ${real}`);
   assert.ok(fm.fixed.some(r => r.amount > 0)); // salaris staat op zijn eigen dag
 });
+
+test('indeelregel op omschrijving gaat voor regel op naam', async () => {
+  const { categorize } = await import('../js/categories.js');
+  const rules = [{ match: 'mw s voorbeeld', category: 'zakgeld' }, { match: 'mw s voorbeeld', text: 'creditcard', category: 'creditcard' }];
+  assert.equal(categorize({ name: 'Mw S Voorbeeld', notes: 'Omschrijving: Creditcard december IBAN: NL00', amount: -50000 }, rules).category, 'creditcard');
+  assert.equal(categorize({ name: 'Mw S Voorbeeld', notes: 'Omschrijving: zakgeld IBAN: NL00', amount: -5000 }, rules).category, 'zakgeld');
+});

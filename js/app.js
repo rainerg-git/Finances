@@ -1,7 +1,7 @@
 // Finances: de app zelf (schermen en bediening)
 import * as store from './store.js';
 import { parseIng, hash } from './ing.js';
-import { CATEGORIES, catById, categorize, payeeKey, applyCategories, CAT_TYPES, builtinName } from './categories.js';
+import { CATEGORIES, catById, categorize, payeeKey, applyCategories, CAT_TYPES, builtinName, ruleFor } from './categories.js';
 import * as A from './analysis.js';
 
 const $ = s => document.querySelector(s);
@@ -811,6 +811,7 @@ const SUBS = {
     const grp = CAT_TYPES.map(([type, label]) => [label, CATEGORIES.filter(c => (c.type === type || (type === 'variabel' && ['onvoorzien'].includes(c.type)) || (type === 'sparen' && c.type === 'intern')))]);
     return back('Categorieën') + `<button class="btn wide" data-act="catNew" style="margin-bottom:6px">+ Nieuwe categorie</button>
     ${grp.map(([h, list]) => `<p class="grp">${h}</p><div class="card menu">${list.map(c => `<button class="row" data-act="catEdit" data-id="${c.id}"><span class="l"><span class="t">${esc(c.name)}${c.custom ? ' <span class="tag acc">eigen</span>' : ''}</span>${!c.custom && builtinName(c.id) !== c.name ? `<em>was: ${esc(builtinName(c.id))}</em>` : ''}</span><span class="muted">›</span></button>`).join('')}</div>`).join('')}
+    ${(S.settings.rules || []).length ? `<p class="grp">Indeelregels</p><div class="card menu">${S.settings.rules.map((r, i) => `<div class="row"><span class="l"><span class="t">${esc(r.match || 'alles')}</span><em>${r.text ? `omschrijving bevat “${esc(r.text)}” · ` : ''}→ ${esc(catById(r.category).name)}</em></span><button class="btn small ghost" data-act="ruleDel" data-i="${i}">Weg</button></div>`).join('')}</div>` : ''}
     <p class="small muted">Eigen categorieën en andere namen gelden voor jullie allebei. Een boeking zet je in een categorie via de boeking zelf; vink daar "Alles van … zo indelen" aan, dan onthoudt de app het voor die winkel.</p>`;
   },
   namen() {
@@ -874,6 +875,7 @@ function editSheet(id) {
     <label class="small" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px"><input type="checkbox" id="x_alias" style="width:auto" checked> Altijd zo noemen, ook eerdere en nieuwe boekingen van “${esc(nameKey(t.name))}”</label>
     <div class="field"><label for="x_cat">Categorie</label><select id="x_cat">${CATEGORIES.map(c => `<option value="${c.id}" ${c.id === t.category ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new">+ Nieuwe categorie…</option></select></div>
     ${t.source === 'ing' ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px"><input type="checkbox" id="x_rule" style="width:auto" checked> Alles van “${esc(payeeKey(t.name) || t.name)}” zo indelen</label>` : ''}
+    ${t.source === 'ing' && t.notes ? `<div class="field" style="margin-top:-6px"><label for="x_text" class="small">Alleen als de omschrijving dit woord bevat (mag leeg)</label><input id="x_text" placeholder="bijvoorbeeld creditcard" value="${esc(S.settings.rules?.find(r => r.text && r.match === (payeeKey(t.name) || t.name.toLowerCase()) && r.category === t.category && (t.notes || '').toLowerCase().includes(r.text))?.text || '')}"></div>` : ''}
     <div class="field" id="x_newbox" hidden><label for="x_newcat">Naam nieuwe categorie</label><input id="x_newcat" placeholder="bijvoorbeeld Huisdieren"></div>
     <div class="field"><label for="x_who">Wie</label><select id="x_who"><option value="">onbekend</option>${[0, 1, 'samen'].map(w => `<option value="${w}" ${String(w) === String(t.who) ? 'selected' : ''}>${esc(whoLabel(w))}</option>`).join('')}</select></div>
     <div class="field"><label for="x_note">Notitie</label><input id="x_note" value="${esc(t.note || '')}"></div>
@@ -903,8 +905,14 @@ function editSheet(id) {
     }
     if ($('#x_rule')?.checked) {
       const key = payeeKey(t.name) || t.name.toLowerCase();
-      const rules = [{ match: key, category: cat }, ...(S.settings.rules || []).filter(r => r.match !== key)];
-      for (const o of S.txs) if (o.id !== t.id && o.source === 'ing' && (payeeKey(o.name) || o.name.toLowerCase()) === key && o.category !== cat && !o.manualCat) upd.push({ ...o, category: cat, sure: true });
+      const text = ($('#x_text')?.value || '').trim().toLowerCase();
+      const rules = [{ match: key, category: cat, ...(text ? { text } : {}) }, ...(S.settings.rules || []).filter(r => !(r.match === key && (r.text || '') === text))];
+      // alle boekingen van deze naam opnieuw indelen volgens de regels (omschrijving gaat voor)
+      for (const o of S.txs) {
+        if (o.id === t.id || o.source !== 'ing' || o.deleted || (payeeKey(o.name) || o.name.toLowerCase()) !== key) continue;
+        const r = ruleFor(o, rules);
+        if (r && r.category !== o.category && (!o.manualCat || r === rules[0])) upd.push({ ...o, category: r.category, sure: true, manualCat: false });
+      }
       S.settings = { ...S.settings, rules };
     }
     if (aliasChanged || $('#x_rule')?.checked || $('#x_cat').value === '__new') upd.push(S.settings);
@@ -1142,6 +1150,7 @@ document.addEventListener('click', async e => {
   if (a === 'sub') { S.tab = 'meer'; S.sub = el.dataset.sub || null; S.importResult = ''; window.scrollTo(0, 0); return render(); }
   if (a === 'cardswap') { const cs = [...new Set(S.txs.map(cardOf).filter(Boolean))].sort(); const cur = cs.map(c => whoOf({ notes: 'Pasvolgnr: ' + c })); const map = {}; cs.forEach((c, i) => { map[c] = cur[i] === 0 ? 1 : 0; }); await saveSettings({ cards: map }); toast('Passen omgewisseld'); return render(); }
   if (a === 'catNew') return catEditSheet(null);
+  if (a === 'ruleDel') return saveSettings({ rules: (S.settings.rules || []).filter((_, i) => i !== Number(el.dataset.i)) });
   if (a === 'catEdit') return catEditSheet(el.dataset.id);
   if (a === 'catList') return catSheet(el.dataset.cat, el.dataset.from, el.dataset.to, el.dataset.ws || '', Number(el.dataset.auto || 0));
   if (a === 'ovEdit') return ovrSheet(el.dataset.cat, el.dataset.ws, Number(el.dataset.auto));
