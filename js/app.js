@@ -53,9 +53,11 @@ async function load() {
 async function fixPushNames() {
   const upd = [];
   for (const t of S.txs) {
-    if (t.source !== 'melding' || t.deleted || t.nameFixed || !t.notes) continue;
+    if (t.source !== 'melding' || t.deleted || t.nameFixed === 2 || !t.notes) continue;
+    // melding van een andere rekening (van vóór het filter): weghalen
+    if (!A.pushFromAccount(t.notes, S.settings.pushAccount)) { upd.push({ ...t, deleted: true, nameFixed: 2 }); continue; }
     const p = A.parsePush('', t.notes);
-    if (p && p.name && p.name !== t.name && p.name !== 'ING-melding') upd.push({ ...t, name: p.name, ...categorize({ ...t, name: p.name }, S.settings.rules), nameFixed: true });
+    if (p && p.name && p.name !== t.name && p.name !== 'ING-melding') upd.push({ ...t, name: p.name, ...categorize({ ...t, name: p.name }, S.settings.rules), nameFixed: 2 });
   }
   if (upd.length) { await store.put(upd); S.txs = (await store.all()).txs; }
 }

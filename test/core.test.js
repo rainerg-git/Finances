@@ -123,3 +123,11 @@ test('alleen meldingen van rekening ...918', async () => {
   assert.equal(A.pushFromAccount('€ 5,00 betaald bij Albert Heijn 1234', '918'), true);
   assert.equal(A.pushFromAccount('Betaalrekening …742: € 5,00', '918'), false);
 });
+
+test('echt ING-formaat: Naar/Van en rekening *860', async () => {
+  const A = await import('../js/analysis.js');
+  const a = A.parsePush('Bedrag betaald', '-29,98 EUR van rekening *860.\nNaar: bol.com');
+  assert.equal(a.amount, -2998); assert.equal(a.name, 'bol.com');
+  assert.equal(A.pushFromAccount('-29,98 EUR van rekening *860.\nNaar: bol.com', '918'), false);
+  assert.equal(A.pushFromAccount('-29,98 EUR van rekening *918.\nNaar: bol.com', '918'), true);
+});
