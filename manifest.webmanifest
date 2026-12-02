@@ -1,7 +1,7 @@
 {
-  "name": "Weekritme",
-  "short_name": "Weekritme",
-  "description": "Jullie huishoudboekje: ING-import, weekritme, terugblik en vooruitzicht.",
+  "name": "Finances",
+  "short_name": "Finances",
+  "description": "Jullie huishoudboekje: ING-import, week, maand, jaar en vooruitzicht.",
   "lang": "nl",
   "start_url": "./",
   "scope": "./",

@@ -1,4 +1,4 @@
-# Weekritme
+# Finances
 
 Gratis webapp voor het huishoudboekje: ING-afschriften importeren, zelf uitgaven invoeren, weekritme, terugblik, vooruitzicht, meldingen en bespaartips. Werkt op Windows, Android en iPhone als app op het beginscherm.
 
@@ -25,7 +25,7 @@ De synchronisatie is een aparte laag (`js/sync-firebase.js`). Zolang `js/firebas
 Alles wordt op het apparaat versleuteld (AES-256-GCM, sleutel uit het gezinswachtwoord via PBKDF2). Firebase bewaart alleen onleesbare gegevens. De toegangsregels staan in `firestore.rules`.
 
 Eenmalig instellen (gratis Spark-pakket, geen creditcard):
-1. Ga naar console.firebase.google.com en maak een project aan, bijvoorbeeld "weekritme". Google Analytics mag uit.
+1. Ga naar console.firebase.google.com en maak een project aan, bijvoorbeeld "finances". Google Analytics mag uit.
 2. Build › Firestore Database › Database maken, locatie `eur3 (europe-west)`, productiemodus.
 3. Build › Authentication › Aan de slag › Google als aanmeldmethode aanzetten.
 4. Projectinstellingen › Jouw apps › Web-app (</>) toevoegen. Kopieer het `firebaseConfig`-blokje naar `js/firebase-config.js`.

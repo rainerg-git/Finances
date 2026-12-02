@@ -1,4 +1,4 @@
-// Weekritme: de app zelf (schermen en bediening)
+// Finances: de app zelf (schermen en bediening)
 import * as store from './store.js';
 import { parseIng } from './ing.js';
 import { CATEGORIES, catById, categorize, payeeKey } from './categories.js';
@@ -155,7 +155,7 @@ function potsHtml(ws) {
 
 // ---------- schermen ----------
 function emptyState() {
-  return `<div class="empty"><h1>Welkom bij Weekritme</h1><p>Begin met een ING-bestand: download je af- en bijschrijvingen in Mijn ING als CSV en zet ze hier in. Of probeer de app eerst met verzonnen voorbeelddata.</p>
+  return `<div class="empty"><h1>Welkom bij Finances</h1><p>Begin met een ING-bestand: download je af- en bijschrijvingen in Mijn ING als CSV en zet ze hier in. Of probeer de app eerst met verzonnen voorbeelddata.</p>
   <div class="chips" style="justify-content:center"><button class="btn" data-act="sub" data-sub="import">ING-bestand importeren</button><button class="btn ghost" data-act="demo">Probeer met voorbeelddata</button></div></div>`;
 }
 
@@ -435,7 +435,7 @@ function viewInsight() {
   ${intro(`Op basis van ${monthName(months[0]).split(' ')[0]} t/m ${monthName(months[2])}.`)}
   <section class="daycard"><header><span>Meldingen</span>${al.length ? `<span class="small muted">${al.length} open</span>` : ''}</header>${al.slice(0, 4).map(alertHtml).join('') || '<p class="small muted" style="margin:8px 0 10px">Niets bijzonders. Alles loopt zoals normaal.</p>'}${al.length > 4 ? `<button class="link" data-act="sub" data-sub="meldingen" style="margin:4px 0 10px">Alle ${al.length} meldingen ›</button>` : ''}</section>
   <section class="daycard"><header><span>Waar gaat het geld heen</span><span class="small muted">± ${eur(tot)} per maand</span></header>${top.map(x => `<div class="catrow"><div class="ct"><span>${esc(catById(x.id).name)}</span><span class="n"><b>${eur(x.v)}</b> <span class="muted">${Math.round(x.v / tot * 100)}%</span></span></div><div class="cbar"><i style="width:${x.v / tmax * 100}%;background:${catById(x.id).type === 'vast' ? 'var(--bar2,#6b7d92)' : 'var(--in)'}"></i></div></div>`).join('')}<p class="small muted legend"><i></i> dagelijks <i style="background:#6b7d92"></i> vaste lasten · gemiddeld per maand, zonder sparen</p></section>
-  <section class="daycard"><header><span>Weekritme</span></header><div class="chart" data-chart="pattern"></div><p class="small" style="margin:6px 0 12px">Doordeweeks geven jullie gemiddeld <b class="n">${eur(pat.workday)}</b> per dag uit, in het weekend <b class="n acc">${eur(pat.weekend)}</b>${wkPct > 10 ? `. Dat is ${wkPct}% meer.` : '.'} <span class="muted">Vrijdag tot en met zondag in geel, laatste half jaar.</span></p></section>
+  <section class="daycard"><header><span>Weekpatroon</span></header><div class="chart" data-chart="pattern"></div><p class="small" style="margin:6px 0 12px">Doordeweeks geven jullie gemiddeld <b class="n">${eur(pat.workday)}</b> per dag uit, in het weekend <b class="n acc">${eur(pat.weekend)}</b>${wkPct > 10 ? `. Dat is ${wkPct}% meer.` : '.'} <span class="muted">Vrijdag tot en met zondag in geel, laatste half jaar.</span></p></section>
   <section class="daycard"><header><span>Wie gaf het uit</span></header>${cards.length ? whoRow(0, people()[0] + (cards[0] ? ` · pas ${cards[0]}` : '')) + (cards.length > 1 ? whoRow(1, people()[1] + ` · pas ${cards[1]}`) : '') + whoRow('samen', 'Samen') + `<p class="small muted" style="margin:4px 0 12px">Per maand. Pinbetalingen herkent de app aan het pasnummer; incasso's en overboekingen tellen als samen. Klopt het niet? <button class="link" data-act="cardswap">Wissel de passen om</button></p>` : '<p class="small muted" style="margin:8px 0 10px">Nog geen pinbetalingen gevonden.</p>'}</section>
   <section class="daycard"><header><span>Bespaarkansen</span></header><div class="list">${varTop.map(chance).join('')}</div>
     ${vast.length ? `<p class="small muted" style="margin:10px 0 6px">Vaste contracten om eens per jaar te vergelijken:</p><div class="chips" style="margin-bottom:12px">${vast.map(x => `<button class="chip" data-act="tip" data-tip="${x.id}">${esc(catById(x.id).name)} · ${eur(x.v * 12)} per jaar</button>`).join('')}</div>` : ''}</section>
@@ -600,7 +600,7 @@ function viewHistory() {
     <div class="grid">
       <div class="card"><div class="stats" style="margin-bottom:10px"><div class="stat"><span>Inkomsten</span><b class="n pos">${eur(tot('income'))}</b></div><div class="stat"><span>Uitgaven</span><b class="n neg">${eur(tot('expense'))}</b></div><div class="stat"><span>Gespaard (netto)</span><b class="n">${eur(tot('saved'))}</b></div></div>
         <div class="chart tall" data-chart="months"></div><p class="small muted" style="margin:6px 0 0">Groen erin, rood eruit, per maand.</p></div>
-      <div class="card"><h2>Weekritme, laatste half jaar</h2><div class="chart" data-chart="pattern"></div><p class="small muted" style="margin:6px 0 0">Gemiddeld per dag: doordeweeks ${eur(pat.workday)}, weekend ${eur(pat.weekend)}.</p></div>
+      <div class="card"><h2>Weekpatroon, laatste half jaar</h2><div class="chart" data-chart="pattern"></div><p class="small muted" style="margin:6px 0 0">Gemiddeld per dag: doordeweeks ${eur(pat.workday)}, weekend ${eur(pat.weekend)}.</p></div>
     </div>
     <div class="card"><h2>${monthName(cur.month)} tegen het gemiddelde</h2><div class="scroll"><table><thead><tr><th>Categorie</th><th class="r">Deze maand</th><th class="r">Gemiddeld</th><th class="r">Verschil</th></tr></thead><tbody>
       ${cats.map(id => { const a = avg(id), n = cur.cats[id] || 0, d = a ? (n - a) / a : 0; return `<tr><td>${esc(catById(id).name)}</td><td class="r n">${eur(n)}</td><td class="r n">${eur(a)}</td><td class="r n ${d > .15 ? 'neg' : d < -.15 ? 'pos' : 'muted'}">${a ? (d > 0 ? '+' : '') + Math.round(d * 100) + '%' : ''}</td></tr>`; }).join('')}
@@ -639,7 +639,7 @@ function viewMore() {
   ];
   return `<div class="top"><div><h1>Meer</h1><div class="sub">Gegevens, plannen en instellingen.</div></div></div>
   ${groups.map(([h, items]) => `<p class="grp">${h}</p><div class="card menu">${items.map(([k, t, sub, cls]) => `<button class="row" data-act="sub" data-sub="${k}"><span class="l"><span class="t ${cls || ''}">${t}</span>${sub ? `<em>${esc(sub)}</em>` : ''}</span><span class="muted">›</span></button>`).join('')}</div>`).join('')}
-  <p class="small muted" style="text-align:center;margin-top:18px">Weekritme · gratis, zonder reclame</p>`;
+  <p class="small muted" style="text-align:center;margin-top:18px">Finances · gratis, zonder reclame</p>`;
 }
 const back = title => `<div class="top"><div style="display:flex;gap:10px;align-items:center"><button class="iconbtn" data-act="sub" data-sub="" aria-label="Terug">‹</button><h1>${title}</h1></div></div>`;
 
@@ -970,7 +970,7 @@ document.addEventListener('click', async e => {
     const data = await store.backup();
     const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
     const url = URL.createObjectURL(blob); const l = document.createElement('a');
-    l.href = url; l.download = `weekritme-backup-${today()}.json`; document.body.appendChild(l); l.click(); l.remove();
+    l.href = url; l.download = `finances-backup-${today()}.json`; document.body.appendChild(l); l.click(); l.remove();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
     await store.meta('lastBackup', today()); toast('Back-up gemaakt'); return;
   }
