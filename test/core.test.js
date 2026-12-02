@@ -151,3 +151,16 @@ test('indeelregel op omschrijving gaat voor regel op naam', async () => {
   assert.equal(categorize({ name: 'Mw S Voorbeeld', notes: 'Omschrijving: Creditcard december IBAN: NL00', amount: -50000 }, rules).category, 'creditcard');
   assert.equal(categorize({ name: 'Mw S Voorbeeld', notes: 'Omschrijving: zakgeld IBAN: NL00', amount: -5000 }, rules).category, 'zakgeld');
 });
+
+test('eenmalig hoger salaris loopt niet door in de verwachting, en is zelf aan te passen', () => {
+  const t = load();
+  const today = A.addDays(t.map(x => x.date).sort().at(-1), 1);
+  const sal = t.filter(x => x.category === 'inkomen' && x.amount > 100000).sort((a, b) => a.date < b.date ? -1 : 1);
+  const last = sal.at(-1);
+  const spiked = t.map(x => x.id === last.id ? { ...x, amount: x.amount + 150000 } : x);
+  const it = A.flowModel(spiked, today).fixed.find(r => r.amount > 100000);
+  assert.ok(Math.abs(it.amount - last.amount) < 20000, `verwacht ${it.amount}, gewoon ${last.amount}`);
+  const d = '2027-02-' + String(Math.min(it.day, 28)).padStart(2, '0');
+  assert.equal(A.adjusted({ fixedAdj: { [it.key + '@2027-02']: 123400 } }, it, d), 123400);
+  assert.equal(A.adjusted({ fixedAdj: { [it.key]: { amount: 99900, from: '2027-03' } } }, it, d), it.amount);
+});

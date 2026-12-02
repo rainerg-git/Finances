@@ -187,9 +187,42 @@ const CHARTS = {
 };
 
 // ---------- onderdelen ----------
+// verwachte vaste post (salaris, huur): tik om het bedrag aan te passen
+function expRow(it) {
+  if (!it.key) return `<div class="row"><span class="l"><span class="t">${esc(nice(it.name))}</span><em>${fmtDay(it.date)} · verwacht</em></span><span class="n ${it.amount > 0 ? 'pos' : ''}">${signed(it.amount)}</span></div>`;
+  return `<button class="row" data-act="fixEdit" data-key="${esc(it.key)}" data-date="${it.date}" data-auto="${it.auto}" data-name="${esc(nice(it.name))}"><span class="l"><span class="t">${esc(nice(it.name))}</span><em>${fmtDay(it.date)} · verwacht${it.adj ? ' · <span class="acc">aangepast</span>' : ''}</em></span><span class="n ${it.amount > 0 ? 'pos' : ''}">${signed(it.amount)}</span></button>`;
+}
+function fixSheet(key, date, auto, name) {
+  const m = date.slice(0, 7), adj = S.settings.fixedAdj || {};
+  const one = adj[key + '@' + m], std = adj[key];
+  const cur = A.adjusted(S.settings, { key, amount: auto }, date);
+  const mn = MONTHS_LONG[Number(m.slice(5, 7)) - 1];
+  openSheet(`<div class="hd"><h2 style="margin:0">${esc(name)}</h2><button class="iconbtn" data-act="close" aria-label="Sluiten">×</button></div>
+  <p class="muted" style="margin-top:0">Verwacht rond ${fmtDay(date)}. De app rekent automatisch met <b class="n">${signed(auto)}</b>, het gewone bedrag van de laatste maanden. Klopt dat niet, vul dan het bedrag in dat jullie verwachten.</p>
+  <form id="fixF"><input class="amount" id="f_amount" inputmode="decimal" value="${(Math.abs(cur) / 100).toFixed(2).replace('.', ',')}" required>
+  <div class="field" style="margin-top:12px"><label class="small" style="display:flex;gap:8px;align-items:center"><input type="radio" name="f_when" value="one" style="width:auto" ${std && one == null ? '' : 'checked'}> Alleen in ${mn}</label>
+  <label class="small" style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="radio" name="f_when" value="std" style="width:auto" ${std && one == null ? 'checked' : ''}> Vanaf ${mn} elke maand</label></div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn">Opslaan</button><button type="button" class="btn ghost" id="f_zero">Komt niet in ${mn}</button></div>
+  ${one != null || std ? `<button type="button" class="link" id="f_reset" style="display:block;margin:12px auto 0">Terug naar automatisch (${signed(auto)})</button>` : ''}</form>`);
+  const save = async (val, when) => {
+    const a = { ...(S.settings.fixedAdj || {}) };
+    if (when === 'std') { a[key] = { amount: val, from: m }; delete a[key + '@' + m]; } else a[key + '@' + m] = val;
+    await saveSettings({ fixedAdj: a }); closeSheet(); toast('Verwachting aangepast');
+  };
+  $('#fixF').onsubmit = e => {
+    e.preventDefault();
+    const v = parseEuro($('#f_amount').value);
+    if (!Number.isFinite(v)) return toast('Vul een bedrag in');
+    save(Math.sign(auto || 1) * Math.abs(v), $('#fixF').querySelector('input[name=f_when]:checked').value);
+  };
+  $('#f_zero').onclick = () => save(0, 'one');
+  const r = $('#f_reset');
+  if (r) r.onclick = async () => { const a = { ...(S.settings.fixedAdj || {}) }; delete a[key]; delete a[key + '@' + m]; await saveSettings({ fixedAdj: a }); closeSheet(); toast('Weer automatisch'); };
+}
+
 function txRow(t) {
   const c = catById(t.category);
-  const meta = [t.post ? '<span class="dot"></span>' + esc(t.post) : esc(c.name), whoLabel(t.who) && esc(whoLabel(t.who)), t.source === 'manual' ? (t.cash ? 'contant' : 'zelf ingevoerd') : t.source === 'melding' ? 'via pushmelding' : '', !t.sure && t.source === 'ing' ? '<span class="acc">nog indelen</span>' : ''].filter(Boolean).join(' · ');
+  const meta = [t.post ? '<span class="dot"></span>' + esc(t.post) : esc(c.name), whoLabel(t.who) && esc(whoLabel(t.who)), t.source === 'manual' ? (t.cash ? 'contant' : 'zelf ingevoerd') : t.source === 'melding' ? 'via pushmelding' : '', t.oneOff ? 'eenmalig' : '', !t.sure && t.source === 'ing' ? '<span class="acc">nog indelen</span>' : ''].filter(Boolean).join(' · ');
   return `<button class="row" data-act="edit" data-id="${esc(t.id)}"><span class="l"><span class="t">${esc(t.label || nice(t.name) || c.name)}</span><em>${meta}</em></span><span class="n ${t.amount > 0 ? 'pos' : ''}">${signed(t.amount)}</span></button>`;
 }
 
@@ -294,7 +327,7 @@ function viewCat() {
     return `<div class="catrow ${tap ? 'tap' : ''}"${tap}><div class="ct"><span>${esc(r.c.name)}${aTag}</span><span class="n"><b class="${over ? 'neg' : ''}">${eur(r.now)}</b> <span class="muted">/ ${r.ov != null ? 'budget' : 'gem.'} ${eur(r.avg)}</span></span></div>
       <div class="cbar"><i class="${over ? 'over' : ''}" style="width:${r.now / max * 100}%"></i><s style="left:${r.avg / max * 100}%"></s></div></div>`;
   };
-  const itemRow = (it, exp) => `<div class="row"><span class="l"><span class="t">${esc(nice(it.name))}</span><em>${fmtDay(it.date)}${exp ? ' · verwacht' : ''}</em></span><span class="n ${it.amount > 0 ? 'pos' : ''}">${signed(it.amount)}</span></div>`;
+  const itemRow = (it, exp) => exp ? expRow(it) : `<div class="row"><span class="l"><span class="t">${esc(nice(it.name))}</span><em>${fmtDay(it.date)}</em></span><span class="n ${it.amount > 0 ? 'pos' : ''}">${signed(it.amount)}</span></div>`;
   const fixedList = [...bankFixed.sort((a, b) => a.date < b.date ? -1 : 1).map(t => itemRow(t, false)), ...expected.map(e => itemRow(e, true))].join('');
   const title = isNow ? 'Deze week' : future && ws === A.addDays(cw, 7) ? 'Volgende week' : !future && ws === A.addDays(cw, -7) ? 'Vorige week' : 'Week ' + A.isoWeek(ws);
   return `<div class="top"><div><h1>${title}</h1><div class="sub">${future ? '<span class="tag">verwachting</span> ' : ''}week ${A.isoWeek(ws)} · ${fmtShort(ws)} – ${fmtShort(we)}</div></div>
@@ -341,7 +374,7 @@ function viewMonth() {
   };
   const items = [...bankFixed.map(t => ({ ...t, exp: false })), ...expected.map(e => ({ ...e, exp: true }))].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
   const sumIn = items.filter(i => i.amount > 0).reduce((a, i) => a + i.amount, 0), sumOut = items.filter(i => i.amount < 0).reduce((a, i) => a + i.amount, 0);
-  const itemRow = it => `<div class="row"><span class="l"><span class="t">${esc(nice(it.name))}</span><em>${fmtDay(it.date)}${it.exp ? ' · verwacht' : ''}</em></span><span class="n ${it.amount > 0 ? 'pos' : ''}">${signed(it.amount)}</span></div>`;
+  const itemRow = it => it.exp ? expRow(it) : `<div class="row"><span class="l"><span class="t">${esc(nice(it.name))}</span><em>${fmtDay(it.date)}</em></span><span class="n ${it.amount > 0 ? 'pos' : ''}">${signed(it.amount)}</span></div>`;
   // totaal inkomsten en uitgaven van de maand (sparen en eigen overboekingen apart)
   const ms0 = A.monthSummary(S.txs, m);
   const notSave = e => !['sparen', 'intern'].includes(catById(e.category).type);
@@ -878,6 +911,7 @@ function editSheet(id) {
     ${t.source === 'ing' && t.notes ? `<div class="field" style="margin-top:-6px"><label for="x_text" class="small">Alleen als de omschrijving dit woord bevat (mag leeg)</label><input id="x_text" placeholder="bijvoorbeeld creditcard" value="${esc(S.settings.rules?.find(r => r.text && r.match === (payeeKey(t.name) || t.name.toLowerCase()) && r.category === t.category && (t.notes || '').toLowerCase().includes(r.text))?.text || '')}"></div>` : ''}
     <div class="field" id="x_newbox" hidden><label for="x_newcat">Naam nieuwe categorie</label><input id="x_newcat" placeholder="bijvoorbeeld Huisdieren"></div>
     <div class="field"><label for="x_who">Wie</label><select id="x_who"><option value="">onbekend</option>${[0, 1, 'samen'].map(w => `<option value="${w}" ${String(w) === String(t.who) ? 'selected' : ''}>${esc(whoLabel(w))}</option>`).join('')}</select></div>
+    <label class="small" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px"><input type="checkbox" id="x_once" style="width:auto" ${t.oneOff ? 'checked' : ''}> Eenmalig: niet meetellen in gemiddelden en voorspellingen</label>
     <div class="field"><label for="x_note">Notitie</label><input id="x_note" value="${esc(t.note || '')}"></div>
     <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn">Opslaan</button>${t.source === 'manual' ? '<button type="button" class="btn danger" data-act="delTx">Verwijderen</button>' : ''}</div>
   </form>`);
@@ -892,7 +926,7 @@ function editSheet(id) {
       S.settings = { ...S.settings, customCats: [...(S.settings.customCats || []), { id: cat, name: nm, type: t.amount > 0 ? 'inkomen' : 'variabel' }] };
       applyCategories(S.settings);
     }
-    const upd = [{ ...t, category: cat, who, note: $('#x_note').value.trim(), sure: true }];
+    const upd = [{ ...t, category: cat, who, note: $('#x_note').value.trim(), sure: true, oneOff: $('#x_once').checked }];
     // naam: als afspraak voor iedereen met dezelfde naam (gedeeld via de instellingen), of alleen deze boeking
     const nm = $('#x_name').value.trim(), cur = t.label || nice(t.name);
     let aliasChanged = false;
@@ -1150,6 +1184,7 @@ document.addEventListener('click', async e => {
   if (a === 'sub') { S.tab = 'meer'; S.sub = el.dataset.sub || null; S.importResult = ''; window.scrollTo(0, 0); return render(); }
   if (a === 'cardswap') { const cs = [...new Set(S.txs.map(cardOf).filter(Boolean))].sort(); const cur = cs.map(c => whoOf({ notes: 'Pasvolgnr: ' + c })); const map = {}; cs.forEach((c, i) => { map[c] = cur[i] === 0 ? 1 : 0; }); await saveSettings({ cards: map }); toast('Passen omgewisseld'); return render(); }
   if (a === 'catNew') return catEditSheet(null);
+  if (a === 'fixEdit') return fixSheet(el.dataset.key, el.dataset.date, Number(el.dataset.auto), el.dataset.name);
   if (a === 'ruleDel') return saveSettings({ rules: (S.settings.rules || []).filter((_, i) => i !== Number(el.dataset.i)) });
   if (a === 'catEdit') return catEditSheet(el.dataset.id);
   if (a === 'catList') return catSheet(el.dataset.cat, el.dataset.from, el.dataset.to, el.dataset.ws || '', Number(el.dataset.auto || 0));

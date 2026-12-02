@@ -30,6 +30,9 @@ export function effective(txs) {
   });
 }
 
+// Voor gemiddelden en voorspellingen: zonder boekingen die als eenmalig zijn gemarkeerd
+export const modelTxs = txs => effective(txs).filter(t => !t.oneOff);
+
 // Dagelijkse, beïnvloedbare uitgaven: geen vaste lasten, sparen of eigen overboekingen
 export const isDaily = t => t.amount < 0 && ['variabel', 'genieten', 'onvoorzien'].includes(typeOf(t)) && t.category !== 'reizen';
 
@@ -74,7 +77,7 @@ export function weekdayPattern(txs, today, weeks = 12) {
   today = refDate(txs, today);
   const end = weekStart(today), start = addDays(end, -7 * weeks);
   const sum = Array(7).fill(0);
-  for (const t of effective(txs)) {
+  for (const t of modelTxs(txs)) {
     if (!isDaily(t) || t.date < start || t.date >= end) continue;
     sum[(toDate(t.date).getDay() + 6) % 7] += -t.amount;
   }
@@ -88,7 +91,7 @@ export function weeklyAverage(txs, today, cat, weeks = 12) {
   today = refDate(txs, today);
   const end = weekStart(today), start = addDays(end, -7 * weeks);
   let s = 0;
-  for (const t of effective(txs)) if (t.amount < 0 && t.category === cat && t.date >= start && t.date < end) s += -t.amount;
+  for (const t of modelTxs(txs)) if (t.amount < 0 && t.category === cat && t.date >= start && t.date < end) s += -t.amount;
   return Math.round(s / weeks);
 }
 
@@ -100,7 +103,7 @@ export function spentInWeek(txs, ws, cat) {
 // Terugkerende boekingen herkennen (maandelijks en jaarlijks)
 export function recurring(txs, today) {
   const groups = new Map();
-  for (const t of effective(txs)) {
+  for (const t of modelTxs(txs)) {
     if (t.source !== 'ing' || t.roundup) continue;
     const k = (t.amount < 0 ? '-' : '+') + payeeKey(t.name);
     if (!groups.has(k)) groups.set(k, []);
@@ -124,7 +127,9 @@ export function recurring(txs, today) {
       for (let i = months.length - 2; i >= 0; i--) {
         if (Math.abs(byMonth.get(months[i]) - lastAmt) > 50) { prevAmt = byMonth.get(months[i]); changedAt = months[i + 1]; break; }
       }
-      monthly.push({ key: k, name: last.name, category: last.category, direct: list.every(t => /incasso/i.test(t.kind || '')), amount: lastAmt, previous: prevAmt, changedAt, median: med,
+      // verwachting: mediaan van de laatste drie maanden, zodat één uitschieter niet doorloopt
+      const expect = Math.round(median(amounts.slice(-3)));
+      monthly.push({ key: k, expect, name: last.name, category: last.category, direct: list.every(t => /incasso/i.test(t.kind || '')), amount: lastAmt, previous: prevAmt, changedAt, median: med,
         day: Math.round(median(list.map(t => toDate(t.date).getDate()))), first: list[0].date, last: last.date, active, count: list.length, months: months.length });
     } else if (list.length >= 2) {
       // jaarlijks: twee boekingen ~ een jaar uit elkaar, vergelijkbaar bedrag
@@ -385,10 +390,10 @@ export const TIPS = {
 export function flowModel(txs, today, weeks = 13) {
   const ref = refDate(txs, today);
   const rec = recurring(txs, today);
-  const fixed = rec.monthly.filter(r => r.active);
+  const fixed = rec.monthly.filter(r => r.active).map(r => ({ ...r, amount: r.expect ?? r.amount }));
   const recKeys = new Set(fixed.map(r => r.key));
   const isRec = t => recKeys.has((t.amount < 0 ? '-' : '+') + payeeKey(t.name));
-  const bank = effective(txs).filter(t => t.source === 'ing');
+  const bank = modelTxs(txs).filter(t => t.source === 'ing');
   const first = bank.map(t => t.date).sort()[0];
   const end = weekStart(ref);
   let start = addDays(end, -7 * weeks);
@@ -417,11 +422,22 @@ export function flowModel(txs, today, weeks = 13) {
     const inMonths = new Set(list.map(t => t.date.slice(0, 7))).size;
     const sum = list.reduce((a, t) => a + t.amount, 0);
     if (months.length >= 2 && inMonths >= Math.max(2, months.length - 1) && list.length <= months.length * 2 && Math.abs(sum) / months.length >= 5000) {
-      extra.push({ key, name: list[list.length - 1].name, category: list[list.length - 1].category, amount: Math.round(sum / months.length),
+      const perMonth = months.map(m => list.filter(t => t.date.slice(0, 7) === m).reduce((a, t) => a + t.amount, 0));
+      extra.push({ key, name: list[list.length - 1].name, category: list[list.length - 1].category, amount: Math.round(months.length >= 3 ? median(perMonth) : sum / months.length),
         day: Math.round(median(list.map(t => toDate(t.date).getDate()))), active: true, varying: true });
     } else other += sum;
   }
   return { fixed: [...fixed, ...extra], perDay: per.map(v => v / nWeeks), otherPerDay: days ? other / days : 0, months, start, end, weeks: nWeeks };
+}
+
+// Zelf aangepast verwacht bedrag van een vaste post: alleen voor één maand, of vanaf een maand standaard
+export function adjusted(settings, r, d) {
+  const a = (settings && settings.fixedAdj) || {}, m = d.slice(0, 7);
+  const one = a[r.key + '@' + m];
+  if (one != null) return one;
+  const std = a[r.key];
+  if (std && (!std.from || m >= std.from)) return std.amount;
+  return r.amount;
 }
 
 // Verwacht saldo op een datum (eind van de week of maand), dag voor dag. Begint bij het laatst bekende saldo.
@@ -434,7 +450,7 @@ export function projectTo(txs, settings, today, target) {
   for (let d = addDays(bal.date, 1); d <= target; d = addDays(d, 1)) {
     const x = toDate(d), dom = x.getDate();
     const lastDom = new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate();
-    for (const r of fm.fixed) if (Math.min(r.day, lastDom) === dom) { amount += r.amount; fixed += r.amount; }
+    for (const r of fm.fixed) if (Math.min(r.day, lastDom) === dom) { const v = adjusted(settings, r, d); amount += v; fixed += v; }
     for (const y of yearly) if (y.next === d) { amount += y.amount; fixed += y.amount; }
     const v = fm.perDay[(x.getDay() + 6) % 7];
     amount += fm.otherPerDay - v; daily -= v; other += fm.otherPerDay;
@@ -456,14 +472,14 @@ export function projectTo(txs, settings, today, target) {
 
 // Verwachte vaste in- en uitgaven tussen twee datums (inclusief), op hun gebruikelijke dag
 export function expectedItems(txs, settings, today, from, to) {
-  const f = forecast(txs, settings, today, 1);
-  const rec = f.recurring.monthly.filter(r => r.active && catById(r.category).type !== 'intern');
+  const rec = flowModel(txs, today).fixed;
+  const yearly = [...recurring(txs, today).yearly, ...(settings.yearly || []).map(y => ({ name: y.name, amount: -Math.abs(y.amount), next: y.next }))];
   const out = [];
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const x = toDate(d), dom = x.getDate();
     const lastDom = new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate();
-    for (const r of rec) if (Math.min(r.day, lastDom) === dom) out.push({ date: d, name: r.name, amount: r.amount, category: r.category });
-    for (const y of f.yearly) if (y.next === d) out.push({ date: d, name: y.name, amount: y.amount, category: y.category || 'overig', yearly: true });
+    for (const r of rec) if (Math.min(r.day, lastDom) === dom) { const v = adjusted(settings, r, d); out.push({ date: d, name: r.name, amount: v, auto: r.amount, key: r.key, adj: v !== r.amount, category: r.category }); }
+    for (const y of yearly) if (y.next === d) out.push({ date: d, name: y.name, amount: y.amount, category: y.category || 'overig', yearly: true });
   }
   return out;
 }
@@ -532,7 +548,7 @@ export function matchPlan(plan, txs) {
 export function cycles(txs, today) {
   const ref = refDate(txs, today);
   const g = new Map();
-  for (const t of effective(txs)) {
+  for (const t of modelTxs(txs)) {
     if (t.source !== 'ing' || t.amount >= 0 || !isDaily(t)) continue;
     const k = payeeKey(t.name); if (!k) continue;
     if (!g.has(k)) g.set(k, []); g.get(k).push(t);
