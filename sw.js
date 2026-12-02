@@ -1,6 +1,6 @@
 // Werkt offline, maar haalt altijd eerst de nieuwste versie op.
 // Zo staat een update direct in de app zodra die online staat; zonder internet valt hij terug op de bewaarde versie.
-const CACHE = 'finances-v9';
+const CACHE = 'finances-v10';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/store.js', 'js/ing.js', 'js/categories.js', 'js/analysis.js', 'js/crypto.js', 'js/sample.js', 'js/sync-firebase.js', 'js/firebase-config.js', 'icons/icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== CACHE).map(x => caches.delete(x)))).then(() => self.clients.claim())); });

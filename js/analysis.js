@@ -242,11 +242,8 @@ export function forecast(txs, settings, today, months = 6) {
   for (const t of eff) if (isDaily(t)) { const m = t.date.slice(0, 7); if (allMonths.includes(m)) dailyByMonth[m] = (dailyByMonth[m] || 0) - t.amount; }
   const dailyAvg = allMonths.length ? Object.values(dailyByMonth).reduce((a, b) => a + b, 0) / allMonths.length : 0;
   const seasonal = m => {
-    const prev = (Number(m.slice(0, 4)) - 1) + m.slice(4);
-    if (dailyByMonth[prev] != null && allMonths.length >= 11) {
-      const extra = dailyByMonth[prev] - dailyAvg;
-      return extra > dailyAvg * 0.15 && extra > 10000 ? Math.round(extra) : 0;
-    }
+    const sz = seasonFactor(txs, m);
+    if (sz.known) return sz.peak ? Math.round(dailyAvg * Math.min(2, sz.factor - 1)) : 0;
     if (m.endsWith('-12')) return Math.round(dailyAvg * 0.15); // geen historie: december iets duurder
     return 0;
   };
@@ -506,15 +503,33 @@ export function monthlyAverage(txs, today, cat, n = 6) {
 // (zelfde maand vorig jaar duidelijk hoger, of december zonder historie)
 export function expectedInMonth(txs, today, month, cat) {
   const avg = monthlyAverage(txs, today, cat);
-  const prev = (Number(month.slice(0, 4)) - 1) + month.slice(4);
-  const hasPrev = effective(txs).some(t => t.source === 'ing' && t.date.slice(0, 7) === prev);
-  if (hasPrev) {
-    const ly = spentInMonth(txs, prev, cat);
-    if (ly > avg * 1.15 && ly - avg > 2500) return { amount: ly, avg, peak: true, lastYear: ly };
+  const sz = seasonFactor(txs, month);
+  if (sz.peak) {
+    // deze categorie in die maand vorig jaar tegenover haar eigen gemiddelde over dat jaar
+    const ly = spentInMonth(txs, sz.prev, cat), lyAvg = sz.months.reduce((a, m) => a + spentInMonth(txs, m, cat), 0) / sz.months.length;
+    if (lyAvg > 0 && ly > lyAvg * 1.15 && ly - lyAvg > 2500) return { amount: Math.round(avg * Math.min(3, ly / lyAvg)), avg, peak: true, lastYear: ly };
     return { amount: avg, avg, peak: false };
   }
-  if (month.endsWith('-12') && ['boodschappen', 'genieten', 'winkelen'].includes(cat) && avg > 0) return { amount: Math.round(avg * 1.15), avg, peak: true };
+  if (!sz.known && month.endsWith('-12') && ['boodschappen', 'genieten', 'winkelen'].includes(cat) && avg > 0) return { amount: Math.round(avg * 1.15), avg, peak: true };
   return { amount: avg, avg, peak: false };
+}
+// Is deze maand vorig jaar duidelijk duurder geweest dan de andere maanden van datzelfde jaar?
+// Vergelijkt binnen hetzelfde jaar, zodat een jaar waarin alles duurder was niet elke maand een piek maakt.
+const monthDiff = (a, b) => (Number(a.slice(0, 4)) - Number(b.slice(0, 4))) * 12 + Number(a.slice(5, 7)) - Number(b.slice(5, 7));
+export function seasonFactor(txs, month) {
+  const prev = (Number(month.slice(0, 4)) - 1) + month.slice(4);
+  const bank = effective(txs).filter(t => t.source === 'ing');
+  const have = new Set(bank.map(t => t.date.slice(0, 7)));
+  const first = bank.map(t => t.date).sort()[0] || '';
+  // de twaalf maanden met gegevens die het dichtst bij die maand liggen
+  const months = Array.from({ length: 23 }, (_, i) => addMonths(prev, i - 11))
+    .filter(m => have.has(m) && (m > first.slice(0, 7) || first.slice(8) === '01'))
+    .sort((a, b) => Math.abs(monthDiff(a, prev)) - Math.abs(monthDiff(b, prev))).slice(0, 12);
+  if (!have.has(prev) || months.length < 9) return { known: false, peak: false, prev, months };
+  const tot = m => bank.filter(t => isDaily(t) && !t.oneOff && t.date.slice(0, 7) === m).reduce((a, t) => a - t.amount, 0);
+  const mean = months.reduce((a, m) => a + tot(m), 0) / months.length;
+  const ly = tot(prev);
+  return { known: true, peak: mean > 0 && ly > mean * 1.15 && ly - mean > 15000, factor: mean ? ly / mean : 1, prev, months };
 }
 // Saldo aan het eind van een maand volgens de bank (laatste boeking in die maand)
 export function monthEndBalance(txs, month) {
