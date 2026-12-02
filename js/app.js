@@ -187,6 +187,15 @@ const CHARTS = {
 };
 
 // ---------- onderdelen ----------
+// Kleur van een saldo: rond nul zacht, hoe dieper in het rood hoe feller rood, hoe hoger hoe voller groen.
+function balHsl(c, alpha = 1) {
+  const neg = c < 0, e = Math.abs(c) / 100;
+  const t = Math.min(1, Math.sqrt(e / (neg ? 2500 : 5000))); // vol rood bij -€ 2.500, vol groen bij € 5.000
+  const mix = (a, b) => a + (b - a) * t;
+  const [h, sat, l] = neg ? [(mix(18, -4) + 360) % 360, mix(40, 88), mix(80, 62)] : [mix(80, 145), mix(25, 68), mix(80, 56)];
+  return `hsl(${h.toFixed(0)} ${sat.toFixed(0)}% ${l.toFixed(0)}% / ${alpha})`;
+}
+const balStyle = c => `style="color:${balHsl(c)}"`;
 // verwachte vaste post (salaris, huur): tik om het bedrag aan te passen
 function expRow(it) {
   if (!it.key) return `<div class="row"><span class="l"><span class="t">${esc(nice(it.name))}</span><em>${fmtDay(it.date)} · verwacht</em></span><span class="n ${it.amount > 0 ? 'pos' : ''}">${signed(it.amount)}</span></div>`;
@@ -282,10 +291,10 @@ function viewWeek() {
   const all = visible().filter(t => t.source === 'ing' || t.source === 'melding').sort((x, y) => x.date < y.date ? 1 : x.date > y.date ? -1 : (x.seq ?? 0) - (y.seq ?? 0));
   const lim = S.limit || 60;
   const list = dayCards(all.slice(0, lim));
-  const prog = (label, date, p) => { const x = A.toDate(date); return `<div class="stat"><span>${label}</span><b class="n ${p.amount < 0 ? 'neg' : ''}">${eur(p.amount)}</b><span>verwacht op ${DAYS[(x.getDay() + 6) % 7]} ${fmtShort(date)}</span></div>`; };
-  return `<div class="acct">
+  const prog = (label, date, p) => { const x = A.toDate(date); return `<div class="stat"><span>${label}</span><b class="n" ${balStyle(p.amount)}>${eur(p.amount)}</b><span>verwacht op ${DAYS[(x.getDay() + 6) % 7]} ${fmtShort(date)}</span></div>`; };
+  return `<div class="acct"${bal ? ` style="background:radial-gradient(ellipse 70% 60% at 50% 18%, ${balHsl(bal.amount, .13)}, transparent 70%)"` : ''}>
     <div class="muted">Betaalrekening</div>
-    <div class="saldo n ${bal && bal.amount < 0 ? 'neg' : ''}">${bal ? eur(bal.amount, true) : '–'}</div>
+    <div class="saldo n" ${bal ? `style="color:${balHsl(bal.amount)};text-shadow:0 0 28px ${balHsl(bal.amount, .35)}"` : ''}>${bal ? eur(bal.amount, true) : '–'}</div>
     <div class="small muted upd">${updatedLine(bal)} · <button class="link" data-act="saldo" style="padding:0;min-height:0;font-size:13px">${bal ? 'aanpassen' : 'saldo invullen'}</button></div>
     ${stale ? `<div class="warn">Je gegevens lopen tot <b>${fmtShort(lastBank || bal.date)}</b>. Lees een nieuw ING-bestand in tot vandaag, of vul het saldo van vandaag in.<div class="chips" style="margin-top:10px;justify-content:center"><button class="btn small" data-act="sub" data-sub="import">Nieuw bestand inlezen</button><button class="btn small ghost" data-act="saldo">Saldo invullen</button></div></div>` : ''}
     ${pw && pm ? `<div class="stats progn">${prog('Eind van de week', weekEnd, pw)}${prog('Eind van de maand', monthEnd, pm)}</div>` : ''}
@@ -337,7 +346,7 @@ function viewCat() {
     <div class="stats">
       ${future ? `<div class="stat"><span>Verwacht uit te geven</span><b class="n">± ${eur(totAvg + totPlan)}</b><span>${totPlan ? `waarvan ${eur(totPlan)} gepland` : 'zonder vaste lasten'}</span></div>`
         : `<div class="stat"><span>Uitgegeven</span><b class="n ${totNow > totAvg ? 'neg' : ''}">${hasData ? eur(totNow) : '–'}</b><span>gemiddeld ${eur(totAvg)}</span></div>`}
-      ${proj ? `<div class="stat"><span>Saldo eind van de week</span><b class="n ${proj.amount < 0 ? 'neg' : 'acc'}">${eur(proj.amount)}</b><span>verwacht op zo ${fmtShort(we)}</span></div>` : ''}
+      ${proj ? `<div class="stat"><span>Saldo eind van de week</span><b class="n" ${balStyle(proj.amount)}>${eur(proj.amount)}</b><span>verwacht op zo ${fmtShort(we)}</span></div>` : ''}
     </div>
     ${!future && !hasData ? `<div class="warn">Er zijn nog geen bankgegevens van deze week. Lees een nieuw ING-bestand in om hem te vullen.</div>` : partial ? `<p class="small muted">Bankgegevens tot en met ${fmtShort(lastBank)}.</p>` : ''}
     <section class="daycard" style="margin-top:14px"><header><span>Per categorie</span></header>${rows.map(row).join('')}${future ? `<p class="small muted legend"><i class="exp"></i> verwacht${totPlan ? ' <i class="pl"></i> gepland' : ''} · tik op een regel om aan te passen</p>` : `<p class="small muted legend"><i></i> deze week <s></s> gemiddelde week <i class="over"></i> boven gemiddeld · tik op een regel voor de boekingen</p>`}</section>
@@ -396,7 +405,7 @@ function viewMonth() {
     <div class="stats">
       ${future ? `<div class="stat"><span>Dagelijkse uitgaven</span><b class="n">± ${eur(totExp)}</b><span>verwacht</span></div>`
         : `<div class="stat"><span>Dagelijkse uitgaven</span><b class="n ${totNow > totAvg ? 'neg' : ''}">${hasData ? eur(totNow) : '–'}</b><span>${totExp > totAvg ? 'verwacht ± ' + eur(totExp) : 'gemiddeld ' + eur(totAvg)}</span></div>`}
-      ${proj ? `<div class="stat"><span>Saldo eind van de maand</span><b class="n ${proj.amount < 0 ? 'neg' : 'acc'}">${eur(proj.amount)}</b><span>verwacht op ${fmtShort(me)}</span></div>`
+      ${proj ? `<div class="stat"><span>Saldo eind van de maand</span><b class="n" ${balStyle(proj.amount)}>${eur(proj.amount)}</b><span>verwacht op ${fmtShort(me)}</span></div>`
         : endBank ? `<div class="stat"><span>Saldo eind van de maand</span><b class="n ${endBank.amount < 0 ? 'neg' : ''}">${eur(endBank.amount)}</b><span>volgens ING, ${fmtShort(endBank.date)}</span></div>` : ''}
     </div>
     ${!future && !hasData ? `<div class="warn">Er zijn geen bankgegevens van deze maand.</div>` : partial ? `<p class="small muted">Bankgegevens tot en met ${fmtShort(lastBank)}.</p>` : ''}
@@ -478,7 +487,7 @@ function viewYear() {
   <div class="days ${future ? 'future' : ''}">
     <div class="stats three"><div class="stat"><span>Inkomsten</span><b class="n pos">${pre}${eur(inc)}</b></div><div class="stat"><span>Uitgaven</span><b class="n">${pre}${eur(out)}</b></div><div class="stat"><span>Over</span><b class="n ${inc - out < 0 ? 'neg' : 'acc'}">${pre}${eur(inc - out)}</b></div></div>
     <p class="small muted" style="margin:6px 0 12px">Sparen telt niet mee als uitgave.${firstBank > y + '-01-31' ? ` Bankgegevens vanaf ${fmtShort(firstBank)}.` : ''}</p>
-    ${proj ? `<div class="stats"><div class="stat"><span>Saldo eind van het jaar</span><b class="n ${proj.amount < 0 ? 'neg' : 'acc'}">${eur(proj.amount)}</b><span>verwacht op 31 dec ${y}</span></div></div>`
+    ${proj ? `<div class="stats"><div class="stat"><span>Saldo eind van het jaar</span><b class="n" ${balStyle(proj.amount)}>${eur(proj.amount)}</b><span>verwacht op 31 dec ${y}</span></div></div>`
       : endBank ? `<div class="stats"><div class="stat"><span>Saldo eind van het jaar</span><b class="n">${eur(endBank.amount)}</b><span>volgens ING, ${fmtShort(endBank.date)}</span></div></div>` : ''}
     <section class="daycard" style="margin-top:14px"><header><span>Per maand</span></header>${bars}<p class="small muted legend yl"><i class="o"></i> uitgaven <s></s> inkomsten${isNow || future ? ' <i class="exp"></i> verwacht' : ''}</p></section>
     <section class="daycard"><header><span>Dagelijkse uitgaven per categorie</span></header>${rows.map(row).join('')}<p class="small muted" style="margin:4px 0 12px">${future ? 'Gestreept = verwachting.' : isNow ? 'Balk = tot nu toe, streepje = verwacht voor het hele jaar.' : prevFull ? `Streepje = ${y - 1}.` : ''}</p></section>
