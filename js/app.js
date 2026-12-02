@@ -1,6 +1,6 @@
 // Finances: de app zelf (schermen en bediening)
 import * as store from './store.js';
-import { parseIng } from './ing.js';
+import { parseIng, hash } from './ing.js';
 import { CATEGORIES, catById, categorize, payeeKey } from './categories.js';
 import * as A from './analysis.js';
 
@@ -44,7 +44,34 @@ async function load() {
   const { settings, txs, plans, ovr } = await store.all();
   S.settings = settings; S.txs = txs; S.plans = plans; S.ovr = ovr;
   S.me = (await store.meta('me')) ?? 0;
+  await handlePush();
   render();
+}
+
+// Tasker opent de app met ?k=sleutel&t=titel&m=tekst van een ING-pushmelding
+async function handlePush() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has('k')) return;
+  history.replaceState(null, '', location.pathname);
+  const k = q.get('k'), t = q.get('t') || '', m = q.get('m') || '';
+  if (!S.settings.pushKey || k !== S.settings.pushKey) { setTimeout(() => toast('Melding genegeerd: onbekende sleutel'), 300); return; }
+  if (/%evtprm|%ntitle/i.test(t + m)) { setTimeout(() => toast('Tasker stuurde geen meldingstekst mee'), 300); return; }
+  const p = A.parsePush(t, m);
+  const now = new Date(), at = now.toISOString();
+  const log = [{ at, t: t.slice(0, 120), m: m.slice(0, 240), ok: !!p }, ...(S.settings.pushLog || [])].slice(0, 8);
+  if (!p) { await saveSettings({ pushLog: log }); setTimeout(() => toast('ING-melding niet herkend, zie Meer › Automatisch'), 300); return; }
+  const date = today(), time = now.toTimeString().slice(0, 5);
+  const id = 'tx_melding_' + hash(t + '|' + m + '|' + date + '|' + time);
+  if (!S.txs.some(x => x.id === id)) {
+    const doc = { id, source: 'melding', date, time, at, name: p.name, notes: m, amount: p.amount, balance: p.balance, kind: 'Pushmelding' };
+    const docs = p.onlyBalance ? [] : [{ ...doc, ...categorize(doc, S.settings.rules) }];
+    const patch = { pushLog: log };
+    if (p.onlyBalance) patch.balanceOverride = { amount: p.balance, date, at };
+    await store.put([...docs, { ...S.settings, ...patch }]);
+    const r = await store.all(); S.settings = r.settings; S.txs = r.txs;
+  }
+  S.tab = 'week';
+  setTimeout(() => toast(p.onlyBalance ? `Saldo bijgewerkt: ${eur(p.balance, true)}` : `Melding verwerkt: ${signed(p.amount)} ${p.name}`), 300);
 }
 
 const SP = () => ({ ...S.settings, plans: S.plans || [], overrides: S.ovr || [] });
@@ -133,7 +160,7 @@ const CHARTS = {
 // ---------- onderdelen ----------
 function txRow(t) {
   const c = catById(t.category);
-  const meta = [t.post ? '<span class="dot"></span>' + esc(t.post) : esc(c.name), whoLabel(t.who) && esc(whoLabel(t.who)), t.source === 'manual' ? (t.cash ? 'contant' : 'zelf ingevoerd') : '', !t.sure && t.source === 'ing' ? '<span class="acc">nog indelen</span>' : ''].filter(Boolean).join(' · ');
+  const meta = [t.post ? '<span class="dot"></span>' + esc(t.post) : esc(c.name), whoLabel(t.who) && esc(whoLabel(t.who)), t.source === 'manual' ? (t.cash ? 'contant' : 'zelf ingevoerd') : t.source === 'melding' ? 'via pushmelding' : '', !t.sure && t.source === 'ing' ? '<span class="acc">nog indelen</span>' : ''].filter(Boolean).join(' · ');
   return `<button class="row" data-act="edit" data-id="${esc(t.id)}"><span class="l"><span class="t">${esc(t.label || t.name || c.name)}</span><em>${meta}</em></span><span class="n ${t.amount > 0 ? 'pos' : ''}">${signed(t.amount)}</span></button>`;
 }
 
@@ -190,7 +217,7 @@ function viewWeek() {
   const pw = bal ? A.projectTo(S.txs, SP(), t0, weekEnd) : null;
   const pm = bal ? A.projectTo(S.txs, SP(), t0, monthEnd) : null;
   const al = activeAlerts();
-  const all = visible().filter(t => t.source === 'ing').sort((x, y) => x.date < y.date ? 1 : x.date > y.date ? -1 : (x.seq ?? 0) - (y.seq ?? 0));
+  const all = visible().filter(t => t.source === 'ing' || t.source === 'melding').sort((x, y) => x.date < y.date ? 1 : x.date > y.date ? -1 : (x.seq ?? 0) - (y.seq ?? 0));
   const lim = S.limit || 60;
   const list = dayCards(all.slice(0, lim));
   const prog = (label, date, p) => { const x = A.toDate(date); return `<div class="stat"><span>${label}</span><b class="n ${p.amount < 0 ? 'neg' : ''}">${eur(p.amount)}</b><span>verwacht op ${DAYS[(x.getDay() + 6) % 7]} ${fmtShort(date)}</span></div>`; };
@@ -631,6 +658,7 @@ function viewMore() {
       ['ai', 'Maandoverzicht voor Claude', 'zonder namen, om advies te vragen'],
     ]],
     ['Samen en instellingen', [
+      ['tasker', 'Automatisch via ING-meldingen', S.settings.pushLog?.length ? `laatste melding ${fmtShort(S.settings.pushLog[0].at.slice(0, 10))}` : 'met Tasker op Android'],
       ['samen', 'Samen gebruiken', S.sync === 'lokaal' || !S.sync ? 'nog niet ingesteld, alleen op dit apparaat' : S.sync],
       ['namen', 'Namen', people().join(' en ')],
       ['backup', 'Back-up', 'opslaan of terugzetten'],
@@ -682,6 +710,17 @@ const SUBS = {
     return back('Overzicht voor Claude') + `<div class="card"><p class="muted" style="margin-top:0">Dit overzicht bevat alleen totalen per categorie, geen namen of rekeningnummers. Kopieer het en plak het in een gesprek met Claude met de vraag waar jullie op kunnen besparen.</p>
       <div class="field"><label for="aiMonth">Maand</label><select id="aiMonth">${A.monthsBack(today(), 12).reverse().map(x => `<option value="${x}" ${x === m ? 'selected' : ''}>${monthName(x)}</option>`).join('')}</select></div>
       <pre class="box" id="aiText">${esc(aiSummary(m))}</pre><button class="btn" data-act="copyAi">Kopieer</button></div>`;
+  },
+  tasker() {
+    if (!S.settings.pushKey) { const k = Array.from(crypto.getRandomValues(new Uint8Array(9)), b => b.toString(36).padStart(2, '0')).join('').slice(0, 14); saveSettings({ pushKey: k }); }
+    const url = `${location.origin}${location.pathname}?k=${S.settings.pushKey || ''}&t=%t&m=%m`;
+    const log = S.settings.pushLog || [];
+    return back('Automatisch via ING-meldingen') + `<div class="card"><p class="muted" style="margin-top:0">Met de app Tasker op Android komt elke ING-pushmelding vanzelf in Finances: de boeking verschijnt meteen op Rekening, en het saldo loopt mee. Bij het volgende ING-bestand koppelt de app de melding aan de echte boeking, zodat niets dubbel telt.</p>
+      <h3>Deze link zet je in Tasker</h3><pre class="box" id="tUrl" style="white-space:pre-wrap;word-break:break-all;font-size:13px">${esc(url)}</pre><button class="btn small" data-act="copyUrl">Link kopiëren</button>
+      <p class="small muted">De sleutel in de link zorgt dat alleen jullie telefoons meldingen kunnen toevoegen. Deel hem niet.</p></div>
+      <div class="card"><h3 style="margin-top:0">Melding testen</h3><p class="small muted">Plak hier de tekst van een ING-melding om te zien wat de app ervan maakt. Er wordt niets opgeslagen.</p>
+      <div class="field"><input id="ptest" placeholder="Bijv. € 12,34 betaald bij Albert Heijn"></div><div id="presult" class="small"></div></div>
+      ${log.length ? `<div class="card"><h3 style="margin-top:0">Laatst ontvangen</h3><div class="list">${log.map(l => `<div class="row"><span class="l"><span class="t">${esc((l.t + ' ' + l.m).trim().slice(0, 80))}</span><em>${fmtAt(l.at)} · ${l.ok ? 'verwerkt' : '<span class="neg">niet herkend</span>'}</em></span></div>`).join('')}</div></div>` : ''}`;
   },
   samen() {
     return back('Samen gebruiken') + `<div class="card" id="syncBox"><p class="muted">Bezig…</p></div>`;
@@ -909,6 +948,7 @@ function render() {
 
 function forms() {
   const sn = $('#startNames'); if (sn) sn.onsubmit = async e => { e.preventDefault(); S.start = 2; S.importResult = ''; await saveSettings({ people: [$('#s0').value.trim() || 'Ik', $('#s1').value.trim() || 'Partner'] }); await store.meta('me', 0); S.me = 0; };
+  const pt = $('#ptest'); if (pt) pt.oninput = () => { const v = pt.value.trim(); const p = v ? A.parsePush('', v) : null; $('#presult').innerHTML = !v ? '' : !p ? '<span class="neg">Geen bedrag gevonden. Stuur deze tekst naar Claude, dan past hij de app aan.</span>' : p.onlyBalance ? `Saldo: <b class="n">${eur(p.balance, true)}</b>` : `<b class="n ${p.amount > 0 ? 'pos' : ''}">${signed(p.amount)}</b> · ${esc(p.name)} · ${esc(catById(categorize({ name: p.name, notes: v, amount: p.amount }, S.settings.rules).category).name)}${p.balance != null ? ` · saldo ${eur(p.balance, true)}` : ''}`; };
   const sp = $('#startPots'); if (sp) sp.onsubmit = async e => { e.preventDefault(); const bud = { ...(S.settings.budgets || {}) }; const vb = parseEuro($('#sb').value), vg = parseEuro($('#sg').value); if (vb > 0) bud.boodschappen = vb; else delete bud.boodschappen; if (vg > 0) bud.genieten = vg; else delete bud.genieten; S.tab = 'week'; S.ws = A.weekStart(today()); await saveSettings({ budgets: bud, onboarded: true }); toast('Klaar!'); };
   const pf = $('#potForm'); if (pf) pf.onsubmit = async e => { e.preventDefault(); const b = {}; for (const i of pf.querySelectorAll('input')) { const v = parseEuro(i.value); if (v > 0) b[i.name] = v; } await saveSettings({ budgets: b }); toast('Potjes opgeslagen'); };
   const gf = $('#goalForm'); if (gf) gf.onsubmit = async e => { e.preventDefault(); const g = { id: uid(), name: $('#g_name').value.trim(), target: parseEuro($('#g_target').value), saved: parseEuro($('#g_saved').value || '0') || 0, date: $('#g_date').value, created: today() }; if (!(g.target > 0)) return toast('Vul een bedrag in'); await saveSettings({ goals: [...(S.settings.goals || []), g] }); };
@@ -936,6 +976,7 @@ document.addEventListener('click', async e => {
   if (a === 'sub') { S.tab = 'meer'; S.sub = el.dataset.sub || null; S.importResult = ''; window.scrollTo(0, 0); return render(); }
   if (a === 'cardswap') { const cs = [...new Set(S.txs.map(cardOf).filter(Boolean))].sort(); const cur = cs.map(c => whoOf({ notes: 'Pasvolgnr: ' + c })); const map = {}; cs.forEach((c, i) => { map[c] = cur[i] === 0 ? 1 : 0; }); await saveSettings({ cards: map }); toast('Passen omgewisseld'); return render(); }
   if (a === 'ovEdit') return ovrSheet(el.dataset.cat, el.dataset.ws, Number(el.dataset.auto));
+  if (a === 'copyUrl') { try { await navigator.clipboard.writeText($('#tUrl').textContent); toast('Link gekopieerd'); } catch { toast('Kopiëren lukte niet, selecteer de link zelf'); } return; }
   if (a === 'planAdd') return planSheet(null, el.dataset.d);
   if (a === 'planEdit') return planSheet(el.dataset.id);
   if (a === 'yr') { S.yr = (S.yr || Number(today().slice(0, 4))) + Number(el.dataset.d); window.scrollTo(0, 0); return render(); }

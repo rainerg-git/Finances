@@ -96,3 +96,14 @@ test('prognose eind van de week en maand', () => {
   assert.ok(m.fixed !== 0); // salaris en vaste lasten vallen erin
   assert.ok(Number.isFinite(m.amount));
 });
+
+test('ING-pushmelding wordt herkend', async () => {
+  const A = await import('../js/analysis.js');
+  const a = A.parsePush('ING', '€ 12,34 betaald bij ALBERT HEIJN 1234');
+  assert.equal(a.amount, -1234); assert.equal(a.name, 'ALBERT HEIJN 1234');
+  const b = A.parsePush('Bijschrijving', '€ 3.450,00 bijgeschreven van Voorbeeld Werkgever BV');
+  assert.equal(b.amount, 345000);
+  const c = A.parsePush('ING', 'Er is € 45,00 afgeschreven door Belnet Mobiel. Saldo € 1.234,56');
+  assert.equal(c.balance, 123456);
+  assert.equal(A.parsePush('ING', 'Welkom terug'), null);
+});

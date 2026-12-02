@@ -26,7 +26,7 @@ export function matchManual(txs) {
   const bank = txs.filter(t => t.source === 'ing' && !t.deleted);
   const used = new Set(txs.filter(t => t.linkedTo).map(t => t.linkedTo));
   const changes = [];
-  for (const m of txs.filter(t => t.source === 'manual' && !t.linkedTo && !t.deleted && !t.cash)) {
+  for (const m of txs.filter(t => (t.source === 'manual' || t.source === 'melding') && !t.linkedTo && !t.deleted && !t.cash)) {
     const hit = bank.find(b => !used.has(b.id) && b.amount === m.amount && !b.fromManual &&
       daysBetween(m.date, b.date) >= -1 && daysBetween(m.date, b.date) <= 6);
     if (hit) {
@@ -161,6 +161,15 @@ export function latestBalance(txs, settings = {}) {
   }
   const o = settings.balanceOverride;
   if (o && (!base || o.date >= base.date)) base = { amount: o.amount, date: o.date, from: 'zelf', bankDate: base?.bankDate || null };
+  // pushmeldingen van ING (via Tasker) die nieuwer zijn dan het bestand of het zelf ingevulde saldo
+  let baseAt = !base ? '' : base.from === 'zelf' ? (o.at || o.date + 'T00:00') : base.date + 'T23:59:59';
+  const pushes = effective(txs).filter(t => t.source === 'melding' && t.at).sort((a, b) => a.at < b.at ? -1 : 1);
+  for (const p of pushes) {
+    if (p.at <= baseAt) continue;
+    if (p.balance != null) base = { amount: p.balance, date: p.date, from: 'melding', at: p.at, bankDate: base?.bankDate || null };
+    else if (base) base = { ...base, amount: base.amount + p.amount, date: p.date, from: 'melding', at: p.at };
+    baseAt = p.at;
+  }
   if (!base) return null;
   // puur de bankrekening: zelf ingevoerde uitgaven tellen niet mee
   return base;
@@ -500,4 +509,30 @@ export function cycleItems(txs, today, from, to, plans = []) {
     }
   }
   return out;
+}
+
+// ---------- ING-pushmelding (via Tasker) omzetten naar een boeking ----------
+// Ruim opgezet: ING verandert de tekst weleens. Zoekt bedrag, richting, naam en eventueel saldo.
+const AMT = /([+\-−–]?)\s*€\s*([+\-−–]?)\s*(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|\d+(?:,\d{1,2})?)|([+\-−–]?)(\d{1,3}(?:\.\d{3})*,\d{2})\s*(?:euro|eur)\b/gi;
+const cents = s => Math.round(Number(s.replace(/\./g, '').replace(',', '.')) * 100);
+export function parsePush(title = '', text = '') {
+  const s = `${title} ${text}`.replace(/\s+/g, ' ').trim();
+  const found = [...s.matchAll(AMT)].map(m => ({ i: m.index, end: m.index + m[0].length, sign: (m[1] || m[2] || m[4] || ''), v: cents(m[3] || m[5]) }));
+  if (!found.length) return null;
+  const low = s.toLowerCase();
+  const sIdx = low.search(/saldo/);
+  let balance = null;
+  const bal = sIdx >= 0 ? found.find(f => f.i > sIdx) : null;
+  if (bal) balance = /[-−–]/.test(bal.sign) || /rood|negatief/.test(low.slice(sIdx, bal.i)) ? -bal.v : bal.v;
+  const tx = found.find(f => f !== bal);
+  if (!tx) return balance != null ? { amount: 0, name: 'Saldo', balance, onlyBalance: true } : null;
+  const inc = /\+/.test(tx.sign) || /bijgeschreven|ontvangen|gestort|binnengekomen|teruggestort|terugbetaald|heeft je .*betaald|betaalverzoek .*betaald|salaris/.test(low);
+  const out = /[-−–]/.test(tx.sign) || /afgeschreven|betaald (bij|aan)|uitgegeven|afschrijving|incasso|pinbetaling|gepind|overgemaakt naar/.test(low);
+  const amount = inc && !out ? tx.v : -tx.v;
+  let name = '';
+  const m = /(?:\bbij|\baan|\bvan|\bnaar|\bdoor)\s+(.+?)(?=\s(?:op|om|met|via|is|zijn|voor)\s|[.,;!]|\s[-–]\s|\s€|$)/i.exec(s.slice(0, sIdx >= 0 && sIdx > tx.i ? sIdx : s.length));
+  if (m) name = m[1].trim();
+  if (!name) { const rest = /^\s*([A-Za-zÀ-ÿ][^.,;!€]{1,50})/.exec(s.slice(tx.end)); if (rest && !/^(is|zijn|op|om|af|bij)\b/i.test(rest[1])) name = rest[1].trim(); }
+  if (!name || /^(je|jouw|uw|rekening|betaalrekening)\b/i.test(name)) name = title && !/^ing\b/i.test(title.trim()) ? title.trim() : 'ING-melding';
+  return { amount, name: name.slice(0, 60), balance };
 }
