@@ -1,0 +1,98 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parseIng, parseAmount } from '../js/ing.js';
+import { categorize } from '../js/categories.js';
+import * as A from '../js/analysis.js';
+import { sampleCsv } from '../js/sample.js';
+
+const load = (o) => parseIng(sampleCsv(o)).transactions.map(t => ({ ...t, ...categorize(t) }));
+const TODAY = '2026-11-28';
+
+test('bedragen', () => {
+  assert.equal(parseAmount('1783,84'), 178384);
+  assert.equal(parseAmount('1.783,84'), 178384);
+  assert.equal(parseAmount('0,02'), 2);
+});
+
+test('beide ING-formaten', () => {
+  const a = parseIng(sampleCsv()), b = parseIng(sampleCsv({ semicolon: true }));
+  assert.equal(a.errors.length, 0); assert.equal(b.errors.length, 0);
+  assert.equal(a.transactions.length, b.transactions.length);
+  assert.ok(a.transactions.length > 300);
+  const pin = a.transactions.find(t => t.kind === 'Betaalautomaat');
+  assert.equal(pin.time, '17:12');
+  assert.ok(a.transactions.some(t => t.roundup));
+});
+
+test('ontdubbelen: zelfde bestand twee keer geeft dezelfde ids', () => {
+  const ids1 = parseIng(sampleCsv()).transactions.map(t => t.id);
+  const lines = sampleCsv().split('\r\n');
+  const ids2 = parseIng([lines[0], ...lines.slice(100)].join('\r\n')).transactions.map(t => t.id);
+  assert.equal(new Set(ids1).size, ids1.length);
+  const shared = ids2.filter(i => ids1.includes(i)).length;
+  assert.equal(shared, ids2.length);
+});
+
+test('fout bestand', () => {
+  assert.ok(parseIng('a,b,c\n1,2,3').errors.length);
+});
+
+test('categorieën', () => {
+  const t = load();
+  const by = n => t.find(x => x.name.startsWith(n)).category;
+  assert.equal(by('Albert Heijn'), 'boodschappen');
+  assert.equal(by('Voorbeeldbank Hyp'), 'wonen');
+  assert.equal(by('Restaurant'), 'genieten');
+  assert.equal(by('NOTPROVIDED'), 'sparen');
+  assert.equal(by('Voorbeeld Werkgever'), 'inkomen');
+});
+
+test('terugkerend, meldingen en vooruitzicht', () => {
+  const t = load();
+  const rec = A.recurring(t, TODAY);
+  assert.ok(rec.monthly.find(r => r.name.startsWith('Voorbeeldbank')));
+  const al = A.alerts(t, { budgets: {}, goals: [] }, TODAY);
+  assert.ok(al.some(a => a.title.startsWith('Zekerheid') && /duurder/.test(a.title)), JSON.stringify(al.map(a => a.title)));
+  assert.ok(al.some(a => a.title === 'Overgestapt?'));
+  const f = A.forecast(t, { yearly: [] }, TODAY, 6);
+  assert.equal(f.points.length, 6);
+  assert.ok(f.parts.fixedOut > 160000 && f.parts.variable > 0);
+  const p = A.weekdayPattern(t, TODAY);
+  assert.ok(p.weekend > p.workday);
+});
+
+test('handmatige invoer koppelen aan bankboeking', () => {
+  const t = load();
+  const bank = t.find(x => x.name.startsWith('Lidl'));
+  const manual = { id: 'm_1', source: 'manual', date: A.addDays(bank.date, -1), amount: bank.amount, category: 'boodschappen', post: 'Boodschappen week', who: 'samen' };
+  const ch = A.matchManual([...t, manual]);
+  assert.equal(ch.find(c => c.id === 'm_1').linkedTo, bank.id);
+  assert.equal(ch.find(c => c.id === bank.id).post, 'Boodschappen week');
+});
+
+test('spaardoel', () => {
+  const s = A.goalStatus({ target: 300000, saved: 100000, date: '2027-07-01', created: '2026-07-01' }, '2026-12-01');
+  assert.equal(s.onTrack, false);
+  assert.ok(s.perMonth > 25000);
+});
+
+test('zelf ingevuld saldo gaat voor een ouder bankbestand', () => {
+  const t = load();
+  const bank = A.latestBalance(t);
+  const o = A.latestBalance(t, { balanceOverride: { amount: -133179, date: '2026-12-02' } });
+  assert.equal(o.amount, -133179); assert.equal(o.from, 'zelf');
+  const old = A.latestBalance(t, { balanceOverride: { amount: 5, date: '2020-01-01' } });
+  assert.equal(old.amount, bank.amount);
+  const f = A.forecast(t, { balanceOverride: { amount: -133179, date: '2026-12-02' } }, '2026-12-02', 2);
+  assert.equal(f.start.balance, -133179);
+});
+
+test('prognose eind van de week en maand', () => {
+  const t = load();
+  const bal = A.latestBalance(t);
+  const w = A.projectTo(t, {}, '2026-11-28', '2026-11-29');
+  const m = A.projectTo(t, {}, '2026-11-28', '2026-12-31');
+  assert.ok(w.amount < bal.amount); // alleen dagelijkse uitgaven
+  assert.ok(m.fixed !== 0); // salaris en vaste lasten vallen erin
+  assert.ok(Number.isFinite(m.amount));
+});

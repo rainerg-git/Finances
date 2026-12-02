@@ -1,0 +1,103 @@
+// Live samen gebruiken via Firebase (Firestore), met versleuteling op het apparaat.
+// Firebase ziet alleen onleesbare gegevens. Deze laag wordt alleen geladen als
+// firebase-config.js is ingevuld.
+import { FIREBASE_CONFIG } from './firebase-config.js';
+import { deriveKey, newSalt, encrypt, decrypt, exportKey, importKey } from './crypto.js';
+import { meta } from './store.js';
+
+const V = '10.12.2';
+const URL = `https://www.gstatic.com/firebasejs/${V}/`;
+let fb = null;
+
+export const configured = () => !!(FIREBASE_CONFIG && FIREBASE_CONFIG.apiKey);
+
+async function load() {
+  if (fb) return fb;
+  const [app, auth, fs] = await Promise.all([
+    import(URL + 'firebase-app.js'), import(URL + 'firebase-auth.js'), import(URL + 'firebase-firestore.js'),
+  ]);
+  const a = app.initializeApp(FIREBASE_CONFIG);
+  const db = fs.initializeFirestore(a, { localCache: fs.persistentLocalCache() });
+  fb = { auth, fs, A: auth.getAuth(a), db };
+  return fb;
+}
+
+export async function currentUser() {
+  const { A, auth } = await load();
+  await A.authStateReady?.();
+  try { await auth.getRedirectResult(A); } catch {}
+  return A.currentUser;
+}
+
+export async function signIn() {
+  const { A, auth } = await load();
+  const p = new auth.GoogleAuthProvider();
+  try { return (await auth.signInWithPopup(A, p)).user; }
+  catch (e) { if (/popup/.test(e.code || '')) return auth.signInWithRedirect(A, p); throw e; }
+}
+
+export async function signOut() { const { A, auth } = await load(); await auth.signOut(A); await meta('household', null); }
+
+const rid = () => Array.from(crypto.getRandomValues(new Uint8Array(15)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+
+// Nieuw huishouden: geeft de uitnodigingscode terug
+export async function createHousehold(password) {
+  const { A, fs, db } = await load();
+  const hid = rid(), salt = newSalt();
+  const key = await deriveKey(password, salt);
+  await fs.setDoc(fs.doc(db, 'households', hid), { members: [A.currentUser.uid], salt, check: await encrypt(key, 'ok'), created: Date.now() });
+  await meta('household', { hid, key: await exportKey(key) });
+  return hid;
+}
+
+export async function joinHousehold(code, password) {
+  const { A, fs, db } = await load();
+  const hid = code.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  const snap = await fs.getDoc(fs.doc(db, 'households', hid));
+  if (!snap.exists()) throw new Error('Deze code bestaat niet.');
+  const h = snap.data();
+  const key = await deriveKey(password, h.salt);
+  try { await decrypt(key, h.check); } catch { throw new Error('Het gezinswachtwoord klopt niet.'); }
+  if (!h.members.includes(A.currentUser.uid)) await fs.updateDoc(fs.doc(db, 'households', hid), { members: fs.arrayUnion(A.currentUser.uid) });
+  await meta('household', { hid, key: await exportKey(key) });
+  return hid;
+}
+
+// De synclaag zelf (zie store.setSyncer)
+export async function makeSyncer(onStatus = () => {}) {
+  const h = await meta('household');
+  if (!h) return null;
+  const { A, fs, db } = await load();
+  if (!A.currentUser) return null;
+  const key = await importKey(h.key);
+  const col = fs.collection(db, 'households', h.hid, 'docs');
+  let unsub = null;
+  const push = async docs => {
+    const batch = fs.writeBatch(db);
+    for (const d of docs) batch.set(fs.doc(col, d.id), { ...(await encrypt(key, d)), updatedAt: d.updatedAt || Date.now(), by: A.currentUser.uid });
+    await batch.commit();
+    await meta('lastPush', Math.max(...docs.map(d => d.updatedAt || 0), (await meta('lastPush')) || 0));
+  };
+  return {
+    hid: h.hid,
+    async start(applyRemote, localDocs) {
+      const lastPush = (await meta('lastPush')) || 0;
+      const todo = localDocs.filter(d => (d.updatedAt || 0) > lastPush);
+      for (let i = 0; i < todo.length; i += 400) await push(todo.slice(i, i + 400));
+      const since = (await meta('lastSeen')) || 0;
+      unsub = fs.onSnapshot(fs.query(col, fs.where('updatedAt', '>', since)), async snap => {
+        const docs = [];
+        let max = since;
+        for (const ch of snap.docChanges()) {
+          if (ch.type === 'removed') continue;
+          const v = ch.doc.data();
+          try { docs.push(await decrypt(key, v)); max = Math.max(max, v.updatedAt); } catch (e) { console.warn('ontsleutelen mislukt', e); }
+        }
+        if (docs.length) { await applyRemote(docs); await meta('lastSeen', max); }
+        onStatus(snap.metadata.fromCache ? 'offline' : 'live');
+      }, e => onStatus('fout: ' + e.message));
+    },
+    push,
+    stop() { unsub && unsub(); },
+  };
+}
