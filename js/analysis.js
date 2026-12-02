@@ -254,12 +254,17 @@ export function forecast(txs, settings, today, months = 6) {
   const future = [];
   const d = toDate(today.slice(0, 8) + '15');
   for (let i = 1; i <= months; i++) { const x = new Date(d); x.setMonth(d.getMonth() + i); future.push(iso(x).slice(0, 7)); }
+  // saldo per maandeinde met hetzelfde geldstroom-model als de week- en maandprognose
+  let peakSum = 0, prev = balance;
   for (const m of future) {
     const peaks = seasonal(m);
     const yearlyHere = yearlyAll.filter(y => y.next && y.next.slice(5, 7) === m.slice(5, 7)).reduce((a, y) => a + y.amount, 0);
-    const net = income - fixedOut - variable - unforeseen - savingOut - roundups - peaks + yearlyHere;
-    balance += net;
-    points.push({ month: m, balance, net, peaks, yearly: yearlyHere });
+    peakSum += peaks;
+    const end = iso(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0, 12));
+    const pr = bal ? projectTo(txs, settings, today, end) : null;
+    balance = (pr ? pr.amount : prev + income - fixedOut - variable - unforeseen - savingOut - roundups + yearlyHere) - peakSum;
+    points.push({ month: m, balance, net: balance - prev, peaks, yearly: yearlyHere });
+    prev = balance;
   }
   // bandbreedte: spreiding van het maandresultaat in het verleden
   const nets = sums.map(s => s.income - s.expense - s.saved);
@@ -371,24 +376,68 @@ export const TIPS = {
   onvoorzien: ['Leg elke maand een vast bedrag opzij voor onvoorziene dingen; dan voelt een fietsband niet als tegenvaller.'],
 };
 
-// Verwacht saldo op een datum (eind van de week of maand), dag voor dag:
-// vaste in- en uitgaven op hun gebruikelijke dag, het daggemiddelde per weekdag
-// en een deel voor onvoorzien. Begint bij het laatst bekende saldo.
+// Geldstroom-model voor de saldoprognose. Alles wat in de afgelopen weken echt op de
+// rekening binnenkwam en afging telt mee (ook onregelmatige inkomsten en overboekingen
+// van eigen rekeningen), zodat de prognose gemiddeld net zo loopt als in het echt.
+// - vaste maandposten (salaris, huur, verzekeringen) op hun eigen dag
+// - dagelijkse uitgaven verdeeld over de weekdagen
+// - de rest (losse inkomsten en uitgaven) als gemiddelde per dag
+export function flowModel(txs, today, weeks = 13) {
+  const ref = refDate(txs, today);
+  const rec = recurring(txs, today);
+  const fixed = rec.monthly.filter(r => r.active);
+  const recKeys = new Set(fixed.map(r => r.key));
+  const isRec = t => recKeys.has((t.amount < 0 ? '-' : '+') + payeeKey(t.name));
+  const bank = effective(txs).filter(t => t.source === 'ing');
+  const first = bank.map(t => t.date).sort()[0];
+  const end = weekStart(ref);
+  let start = addDays(end, -7 * weeks);
+  // niet verder terug dan de eerste volle week in het bestand
+  if (first && first > start) start = weekStart(first) === first ? first : addDays(weekStart(first), 7);
+  const nWeeks = Math.max(1, daysBetween(start, end) / 7);
+  const per = Array(7).fill(0);
+  for (const t of bank) if (t.date >= start && t.date < end && !isRec(t) && isDaily(t)) per[(toDate(t.date).getDay() + 6) % 7] += -t.amount;
+  // de rest over hele maanden, zodat een maandelijkse bijschrijving precies één keer per maand meetelt
+  let months = monthsBack(ref, 4).slice(0, 3);
+  if (first) months = months.filter(m => m > first.slice(0, 7) || first.slice(8) === '01');
+  if (!months.length && first) months = [...new Set(bank.map(t => t.date.slice(0, 7)))];
+  let other = 0, days = 0;
+  for (const m of months) days += new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate();
+  // posten die (bijna) elke maand terugkomen maar wisselen in bedrag (salaris, toeslag, overboeking
+  // van een eigen rekening): gemiddeld bedrag op hun gebruikelijke dag
+  const groups = new Map();
+  for (const t of bank) {
+    if (!months.includes(t.date.slice(0, 7)) || isRec(t) || isDaily(t) || t.roundup) continue;
+    const k = (t.amount < 0 ? '-' : '+') + payeeKey(t.name);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(t);
+  }
+  const extra = [];
+  for (const [key, list] of groups) {
+    const inMonths = new Set(list.map(t => t.date.slice(0, 7))).size;
+    const sum = list.reduce((a, t) => a + t.amount, 0);
+    if (months.length >= 2 && inMonths >= Math.max(2, months.length - 1) && list.length <= months.length * 2 && Math.abs(sum) / months.length >= 5000) {
+      extra.push({ key, name: list[list.length - 1].name, category: list[list.length - 1].category, amount: Math.round(sum / months.length),
+        day: Math.round(median(list.map(t => toDate(t.date).getDate()))), active: true, varying: true });
+    } else other += sum;
+  }
+  return { fixed: [...fixed, ...extra], perDay: per.map(v => v / nWeeks), otherPerDay: days ? other / days : 0, months, start, end, weeks: nWeeks };
+}
+
+// Verwacht saldo op een datum (eind van de week of maand), dag voor dag. Begint bij het laatst bekende saldo.
 export function projectTo(txs, settings, today, target) {
   const bal = latestBalance(txs, settings);
   if (!bal) return null;
-  const f = forecast(txs, settings, today, 1);
-  const pat = weekdayPattern(txs, today, 12);
-  const perDayRest = f.parts.unforeseen / 30.4;
-  const rec = f.recurring.monthly.filter(r => r.active && catById(r.category).type !== 'intern');
-  let amount = bal.amount, fixed = 0, daily = 0;
+  const fm = flowModel(txs, today);
+  const yearly = [...recurring(txs, today).yearly, ...(settings.yearly || []).map(y => ({ name: y.name, amount: -Math.abs(y.amount), next: y.next }))];
+  let amount = bal.amount, fixed = 0, daily = 0, other = 0;
   for (let d = addDays(bal.date, 1); d <= target; d = addDays(d, 1)) {
     const x = toDate(d), dom = x.getDate();
     const lastDom = new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate();
-    for (const r of rec) if (Math.min(r.day, lastDom) === dom) { amount += r.amount; fixed += r.amount; }
-    for (const y of f.yearly) if (y.next === d) { amount += y.amount; fixed += y.amount; }
-    const v = pat.per[(x.getDay() + 6) % 7] + perDayRest;
-    amount -= v; daily -= v;
+    for (const r of fm.fixed) if (Math.min(r.day, lastDom) === dom) { amount += r.amount; fixed += r.amount; }
+    for (const y of yearly) if (y.next === d) { amount += y.amount; fixed += y.amount; }
+    const v = fm.perDay[(x.getDay() + 6) % 7];
+    amount += fm.otherPerDay - v; daily -= v; other += fm.otherPerDay;
   }
   // geplande uitgaven die nog niet door de bank zijn verwerkt
   let planned = 0;
@@ -402,7 +451,7 @@ export function projectTo(txs, settings, today, target) {
   }
   planned = Math.round(planned);
   amount += planned;
-  return { amount: Math.round(amount), from: bal, fixed, daily: Math.round(daily), planned, target };
+  return { amount: Math.round(amount), from: bal, fixed, daily: Math.round(daily), other: Math.round(other), planned, target };
 }
 
 // Verwachte vaste in- en uitgaven tussen twee datums (inclusief), op hun gebruikelijke dag

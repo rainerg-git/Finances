@@ -131,3 +131,16 @@ test('echt ING-formaat: Naar/Van en rekening *860', async () => {
   assert.equal(A.pushFromAccount('-29,98 EUR van rekening *860.\nNaar: bol.com', '918'), false);
   assert.equal(A.pushFromAccount('-29,98 EUR van rekening *918.\nNaar: bol.com', '918'), true);
 });
+
+test('prognose loopt gelijk met het echte verloop, ook met wisselend salaris en onbekende uitgaven', () => {
+  let i = 0;
+  const t = load().map(x => x.category === 'inkomen' ? { ...x, amount: Math.round(x.amount * [0.8, 1.25, 0.95][i++ % 3]) }
+    : x.category === 'boodschappen' && (i++ % 2) ? { ...x, category: 'overig' } : x);
+  const today = A.addDays(t.map(x => x.date).sort().at(-1), 1);
+  const fm = A.flowModel(t, today);
+  // gemiddelde netto stroom per maand volgens het model en volgens de boekingen zelf
+  const model = fm.fixed.reduce((a, r) => a + r.amount, 0) - fm.perDay.reduce((a, b) => a + b, 0) * 52 / 12 + fm.otherPerDay * 30.4;
+  const real = fm.months.reduce((a, m) => a + A.effective(t).filter(x => x.source === 'ing' && x.date.slice(0, 7) === m).reduce((s, x) => s + x.amount, 0), 0) / fm.months.length;
+  assert.ok(Math.abs(model - real) < 30000, `model ${model} vs echt ${real}`);
+  assert.ok(fm.fixed.some(r => r.amount > 0)); // salaris staat op zijn eigen dag
+});
