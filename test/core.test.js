@@ -114,3 +114,12 @@ test('dezelfde pushmelding van twee telefoons telt één keer', async () => {
   const txs = [{ ...base, id: 'tx_melding_a', at: '2026-12-02T10:00:00Z' }, { ...base, id: 'tx_melding_b', at: '2026-12-02T10:01:10Z' }, { ...base, id: 'tx_melding_c', at: '2026-12-02T15:00:00Z' }];
   assert.equal(A.effective(txs).length, 2);
 });
+
+test('alleen meldingen van rekening ...918', async () => {
+  const A = await import('../js/analysis.js');
+  assert.equal(A.pushFromAccount('€ 5,00 betaald bij AH. Rekening ***918', '918'), true);
+  assert.equal(A.pushFromAccount('€ 5,00 afgeschreven van NL12INGB0001234567', '918'), false);
+  assert.equal(A.pushFromAccount('€ 5,00 afgeschreven van NL12 INGB 0006 543918', '918'), true);
+  assert.equal(A.pushFromAccount('€ 5,00 betaald bij Albert Heijn 1234', '918'), true);
+  assert.equal(A.pushFromAccount('Betaalrekening …742: € 5,00', '918'), false);
+});

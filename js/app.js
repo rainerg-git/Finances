@@ -75,8 +75,13 @@ async function handlePush() {
 // Een ING-melding verwerken (uit de link of uit het postvak). itemId maakt de boeking op beide telefoons gelijk.
 async function addPush(t, m, when, itemId = null) {
   if (/%evtprm|%ntitle|%titel|%tekst/i.test(t + m)) return 'Tasker stuurde geen meldingstekst mee';
-  const p = A.parsePush(t, m);
   const at = when.toISOString();
+  // alleen de gekozen rekening (en/of-rekening op ...918); meldingen van een andere rekening overslaan
+  if (!A.pushFromAccount(t + ' ' + m, S.settings.pushAccount)) {
+    await saveSettings({ pushLog: [{ at, t: t.slice(0, 120), m: m.slice(0, 240), ok: false, skip: true }, ...(S.settings.pushLog || [])].slice(0, 8) });
+    return null;
+  }
+  const p = A.parsePush(t, m);
   const log = [{ at, t: t.slice(0, 120), m: m.slice(0, 240), ok: !!p }, ...(S.settings.pushLog || [])].slice(0, 8);
   if (!p) { await saveSettings({ pushLog: log }); return 'ING-melding niet herkend, zie Meer › Automatisch'; }
   const date = new Date(when.getTime() - when.getTimezoneOffset() * 60000).toISOString().slice(0, 10), time = when.toTimeString().slice(0, 5);
@@ -734,9 +739,11 @@ const SUBS = {
     const log = S.settings.pushLog || [];
     return back('Automatisch via ING-meldingen') + `<div class="card"><p class="muted" style="margin-top:0">Met de app Tasker op Android komt elke ING-pushmelding vanzelf in Finances, zonder dat de app openspringt. Tasker zet de melding in jullie eigen postvak; de app haalt hem daar op, versleutelt hem en gooit het postvak leeg. Bij het volgende ING-bestand koppelt de app de melding aan de echte boeking, zodat niets dubbel telt.</p></div>
       <div class="card" id="taskerBox"><p class="muted">Bezig…</p></div>
+      <div class="card"><h3 style="margin-top:0">Welke rekening</h3><p class="small muted">Alleen meldingen van de rekening die eindigt op deze cijfers komen in de app. Staat er in een melding geen rekeningnummer, dan telt hij wel mee. Leeg laten = alle rekeningen.</p>
+      <form id="accF" style="display:flex;gap:8px"><input id="accE" inputmode="numeric" maxlength="6" value="${esc(S.settings.pushAccount || '')}" placeholder="bijv. 918" style="flex:1"><button class="btn small">Opslaan</button></form></div>
       <div class="card"><h3 style="margin-top:0">Melding testen</h3><p class="small muted">Plak hier de tekst van een ING-melding om te zien wat de app ervan maakt. Er wordt niets opgeslagen.</p>
       <div class="field"><input id="ptest" placeholder="Bijv. € 12,34 betaald bij Albert Heijn"></div><div id="presult" class="small"></div></div>
-      ${log.length ? `<div class="card"><h3 style="margin-top:0">Laatst ontvangen</h3><div class="list">${log.map(l => `<div class="row"><span class="l"><span class="t">${esc((l.t + ' · ' + l.m).trim().slice(0, 120))}</span><em>${fmtAt(l.at)} · ${l.ok ? 'verwerkt' : '<span class="neg">niet herkend</span>'}</em></span></div>`).join('')}</div></div>` : ''}`;
+      ${log.length ? `<div class="card"><h3 style="margin-top:0">Laatst ontvangen</h3><div class="list">${log.map(l => `<div class="row"><span class="l"><span class="t">${esc((l.t + ' · ' + l.m).trim().slice(0, 120))}</span><em>${fmtAt(l.at)} · ${l.ok ? 'verwerkt' : l.skip ? 'overgeslagen, andere rekening' : '<span class="neg">niet herkend</span>'}</em></span></div>`).join('')}</div></div>` : ''}`;
   },
   samen() {
     return back('Samen gebruiken') + `<div class="card" id="syncBox"><p class="muted">Bezig…</p></div>`;
@@ -1019,7 +1026,8 @@ function render() {
 
 function forms() {
   const sn = $('#startNames'); if (sn) sn.onsubmit = async e => { e.preventDefault(); S.start = 2; S.importResult = ''; await saveSettings({ people: [$('#s0').value.trim() || 'Ik', $('#s1').value.trim() || 'Partner'] }); await store.meta('me', 0); S.me = 0; };
-  const pt = $('#ptest'); if (pt) pt.oninput = () => { const v = pt.value.trim(); const p = v ? A.parsePush('', v) : null; $('#presult').innerHTML = !v ? '' : !p ? '<span class="neg">Geen bedrag gevonden. Stuur deze tekst naar Claude, dan past hij de app aan.</span>' : p.onlyBalance ? `Saldo: <b class="n">${eur(p.balance, true)}</b>` : `<b class="n ${p.amount > 0 ? 'pos' : ''}">${signed(p.amount)}</b> · ${esc(p.name)} · ${esc(catById(categorize({ name: p.name, notes: v, amount: p.amount }, S.settings.rules).category).name)}${p.balance != null ? ` · saldo ${eur(p.balance, true)}` : ''}`; };
+  const af = $('#accF'); if (af) af.onsubmit = async e => { e.preventDefault(); await saveSettings({ pushAccount: $('#accE').value.replace(/\D/g, '') }); toast('Opgeslagen'); };
+  const pt = $('#ptest'); if (pt) pt.oninput = () => { const v = pt.value.trim(); const p = v ? A.parsePush('', v) : null; $('#presult').innerHTML = !v ? '' : !A.pushFromAccount(v, S.settings.pushAccount) ? 'Wordt overgeslagen: andere rekening.' : !p ? '<span class="neg">Geen bedrag gevonden. Stuur deze tekst naar Claude, dan past hij de app aan.</span>' : p.onlyBalance ? `Saldo: <b class="n">${eur(p.balance, true)}</b>` : `<b class="n ${p.amount > 0 ? 'pos' : ''}">${signed(p.amount)}</b> · ${esc(p.name)} · ${esc(catById(categorize({ name: p.name, notes: v, amount: p.amount }, S.settings.rules).category).name)}${p.balance != null ? ` · saldo ${eur(p.balance, true)}` : ''}`; };
   const sp = $('#startPots'); if (sp) sp.onsubmit = async e => { e.preventDefault(); const bud = { ...(S.settings.budgets || {}) }; const vb = parseEuro($('#sb').value), vg = parseEuro($('#sg').value); if (vb > 0) bud.boodschappen = vb; else delete bud.boodschappen; if (vg > 0) bud.genieten = vg; else delete bud.genieten; S.tab = 'week'; S.ws = A.weekStart(today()); await saveSettings({ budgets: bud, onboarded: true }); toast('Klaar!'); };
   const pf = $('#potForm'); if (pf) pf.onsubmit = async e => { e.preventDefault(); const b = {}; for (const i of pf.querySelectorAll('input')) { const v = parseEuro(i.value); if (v > 0) b[i.name] = v; } await saveSettings({ budgets: b }); toast('Potjes opgeslagen'); };
   const gf = $('#goalForm'); if (gf) gf.onsubmit = async e => { e.preventDefault(); const g = { id: uid(), name: $('#g_name').value.trim(), target: parseEuro($('#g_target').value), saved: parseEuro($('#g_saved').value || '0') || 0, date: $('#g_date').value, created: today() }; if (!(g.target > 0)) return toast('Vul een bedrag in'); await saveSettings({ goals: [...(S.settings.goals || []), g] }); };

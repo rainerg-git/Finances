@@ -24,7 +24,7 @@ async function tx(store, mode, fn) {
 }
 
 export const DEFAULT_SETTINGS = {
-  id: 'settings', people: ['Ik', 'Partner'], budgets: { genieten: 10000 }, goals: [], rules: [], yearly: [], dismissed: [],
+  id: 'settings', people: ['Ik', 'Partner'], budgets: { genieten: 10000 }, goals: [], rules: [], yearly: [], dismissed: [], pushAccount: '918',
 };
 
 const listeners = new Set();

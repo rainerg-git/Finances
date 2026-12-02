@@ -552,3 +552,18 @@ export function parsePush(title = '', text = '') {
   }
   return { amount, name: name.slice(0, 60), balance };
 }
+
+// Van welke rekening komt een melding? Geeft de laatste cijfers van genoemde rekeningnummers.
+// Geen rekening in de tekst: lege lijst (dan nemen we de melding mee).
+export function pushAccounts(text) {
+  const out = [];
+  const s = String(text);
+  for (const m of s.matchAll(/NL\d{2}\s?INGB[\s\d]{8,14}/gi)) out.push(m[0].replace(/\D/g, '').slice(-4));
+  for (const m of s.matchAll(/(?:[*•·.…xX]{1,6}\s?|rekening(?:nummer)?\s(?:eindigend\sop\s)?|eindigend\sop\s)(\d{3,4})\b/gi)) out.push(m[1]);
+  return out;
+}
+export function pushFromAccount(text, ending) {
+  if (!ending) return true;
+  const acc = pushAccounts(text);
+  return !acc.length || acc.some(a => a.endsWith(ending) || ending.endsWith(a));
+}
