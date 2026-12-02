@@ -17,7 +17,16 @@ const typeOf = t => catById(t.category).type;
 
 // Handmatige uitgaven die al aan een bankboeking gekoppeld zijn tellen niet mee
 // Zonder gekoppelde, verwijderde en dubbele pushmeldingen (en/of-rekening: beide telefoons krijgen dezelfde melding)
-export function effective(txs) {
+// Rekenwerk onthouden zolang de boekingen niet veranderen (de app maakt bij elke wijziging een nieuwe lijst)
+const memo = new WeakMap();
+function cached(txs, key, fn) {
+  let m = memo.get(txs); if (!m) { m = new Map(); memo.set(txs, m); }
+  if (!m.has(key)) m.set(key, fn());
+  return m.get(key);
+}
+
+export function effective(txs) { return cached(txs, 'eff', () => effective0(txs)); }
+function effective0(txs) {
   const out = txs.filter(t => !t.linkedTo && !t.deleted);
   if (!out.some(t => t.source === 'melding')) return out;
   const seen = [];
@@ -31,7 +40,7 @@ export function effective(txs) {
 }
 
 // Voor gemiddelden en voorspellingen: zonder boekingen die als eenmalig zijn gemarkeerd
-export const modelTxs = txs => effective(txs).filter(t => !t.oneOff);
+export const modelTxs = txs => cached(txs, 'model', () => effective(txs).filter(t => !t.oneOff));
 
 // Dagelijkse, beïnvloedbare uitgaven: geen vaste lasten, sparen of eigen overboekingen
 export const isDaily = t => t.amount < 0 && ['variabel', 'genieten', 'onvoorzien'].includes(typeOf(t)) && t.category !== 'reizen';
@@ -101,7 +110,8 @@ export function spentInWeek(txs, ws, cat) {
 }
 
 // Terugkerende boekingen herkennen (maandelijks en jaarlijks)
-export function recurring(txs, today) {
+export function recurring(txs, today) { return cached(txs, 'rec' + today, () => recurring0(txs, today)); }
+function recurring0(txs, today) {
   const groups = new Map();
   for (const t of modelTxs(txs)) {
     if (t.source !== 'ing' || t.roundup) continue;
@@ -384,7 +394,8 @@ export const TIPS = {
 // - vaste maandposten (salaris, huur, verzekeringen) op hun eigen dag
 // - dagelijkse uitgaven verdeeld over de weekdagen
 // - de rest (losse inkomsten en uitgaven) als gemiddelde per dag
-export function flowModel(txs, today, weeks = 13) {
+export function flowModel(txs, today, weeks = 13) { return cached(txs, 'flow' + today + weeks, () => flowModel0(txs, today, weeks)); }
+function flowModel0(txs, today, weeks) {
   const ref = refDate(txs, today);
   const rec = recurring(txs, today);
   const fixed = rec.monthly.filter(r => r.active).map(r => ({ ...r, amount: r.expect ?? r.amount }));
@@ -487,7 +498,8 @@ export function addMonths(m, n) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
 }
 export function spentInMonth(txs, month, cat) {
-  return effective(txs).filter(t => t.amount < 0 && t.category === cat && t.date.slice(0, 7) === month).reduce((a, t) => a - t.amount, 0);
+  const by = cached(txs, 'spent', () => { const o = {}; for (const t of effective(txs)) if (t.amount < 0) { const k = t.date.slice(0, 7) + '|' + t.category; o[k] = (o[k] || 0) - t.amount; } return o; });
+  return by[month + '|' + cat] || 0;
 }
 // Gemiddelde per maand over de laatste `n` volle maanden met bankgegevens
 export function monthlyAverage(txs, today, cat, n = 6) {
@@ -516,7 +528,8 @@ export function expectedInMonth(txs, today, month, cat) {
 // Is deze maand vorig jaar duidelijk duurder geweest dan de andere maanden van datzelfde jaar?
 // Vergelijkt binnen hetzelfde jaar, zodat een jaar waarin alles duurder was niet elke maand een piek maakt.
 const monthDiff = (a, b) => (Number(a.slice(0, 4)) - Number(b.slice(0, 4))) * 12 + Number(a.slice(5, 7)) - Number(b.slice(5, 7));
-export function seasonFactor(txs, month) {
+export function seasonFactor(txs, month) { return cached(txs, 'sz' + month, () => seasonFactor0(txs, month)); }
+function seasonFactor0(txs, month) {
   const prev = (Number(month.slice(0, 4)) - 1) + month.slice(4);
   const bank = effective(txs).filter(t => t.source === 'ing');
   const have = new Set(bank.map(t => t.date.slice(0, 7)));

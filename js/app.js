@@ -42,7 +42,7 @@ function toast(msg) {
 
 async function load() {
   const { settings, txs, plans, ovr } = await store.all();
-  S.settings = settings; S.txs = txs; S.plans = plans; S.ovr = ovr;
+  S.settings = settings; announcePushes(txs); S.txs = txs; S.plans = plans; S.ovr = ovr;
   S.me = (await store.meta('me')) ?? 0;
   await handlePush();
   await fixPushNames();
@@ -1267,7 +1267,17 @@ document.addEventListener('keydown', e => {
   if (swipeTab() && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !/input|select|textarea/i.test(document.activeElement?.tagName || '')) { step(e.key === 'ArrowRight' ? 1 : -1); return; } if (e.key === 'Escape') closeSheet(); });
 
 let pending = false;
-store.onChange(() => { if (pending) return; pending = true; requestAnimationFrame(async () => { pending = false; const { settings, txs, plans, ovr } = await store.all(); S.settings = settings; S.txs = txs; S.plans = plans; S.ovr = ovr; if (!$('#sheet').innerHTML) render(); else if ($('#sheet .catlist') && S.catArgs) { render(); catSheet(...S.catArgs); } }); });
+// nieuwe boeking via een ING-melding terwijl de app open staat: alleen een korte melding, je blijft waar je was
+var seenPush = null;
+function announcePushes(txs) {
+  const ids = txs.filter(t => t.source === 'melding' && !t.deleted).map(t => t.id);
+  if (seenPush) {
+    const fresh = txs.filter(t => t.source === 'melding' && !t.deleted && !seenPush.has(t.id) && t.at && Date.now() - Date.parse(t.at) < 15 * 60000 && t.amount);
+    if (fresh.length) toast(fresh.length === 1 ? `Nieuwe boeking: ${signed(fresh[0].amount)} ${nice(fresh[0].name)}` : `${fresh.length} nieuwe boekingen`);
+  }
+  seenPush = new Set(ids);
+}
+store.onChange(() => { if (pending) return; pending = true; requestAnimationFrame(async () => { pending = false; const { settings, txs, plans, ovr } = await store.all(); S.settings = settings; announcePushes(txs); S.txs = txs; S.plans = plans; S.ovr = ovr; if (!$('#sheet').innerHTML) render(); else if ($('#sheet .catlist') && S.catArgs) { render(); catSheet(...S.catArgs); } }); });
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
