@@ -63,15 +63,28 @@ export async function joinHousehold(code, password) {
   return hid;
 }
 
+// Postvak voor ING-meldingen van Tasker: Tasker mag er alleen iets in zetten met de geheime sleutel,
+// alleen leden van het huishouden kunnen het lezen. De app verwerkt en versleutelt het en haalt het weg.
+export async function inboxInfo() {
+  const h = await meta('household');
+  if (!h) return null;
+  const { A, fs, db } = await load();
+  if (!A.currentUser) return null;
+  const ref = fs.doc(db, 'households', h.hid);
+  let inboxKey = (await fs.getDoc(ref)).data()?.inboxKey;
+  if (!inboxKey) { inboxKey = rid() + rid(); await fs.updateDoc(ref, { inboxKey }); }
+  return { hid: h.hid, inboxKey, projectId: FIREBASE_CONFIG.projectId, apiKey: FIREBASE_CONFIG.apiKey };
+}
+
 // De synclaag zelf (zie store.setSyncer)
-export async function makeSyncer(onStatus = () => {}) {
+export async function makeSyncer(onStatus = () => {}, onInbox = null) {
   const h = await meta('household');
   if (!h) return null;
   const { A, fs, db } = await load();
   if (!A.currentUser) return null;
   const key = await importKey(h.key);
   const col = fs.collection(db, 'households', h.hid, 'docs');
-  let unsub = null;
+  let unsub = null, unsubInbox = null;
   const push = async docs => {
     const batch = fs.writeBatch(db);
     for (const d of docs) batch.set(fs.doc(col, d.id), { ...(await encrypt(key, d)), updatedAt: d.updatedAt || Date.now(), by: A.currentUser.uid });
@@ -96,8 +109,20 @@ export async function makeSyncer(onStatus = () => {}) {
         if (docs.length) { await applyRemote(docs); await meta('lastSeen', max); }
         onStatus(snap.metadata.fromCache ? 'offline' : 'live');
       }, e => onStatus('fout: ' + e.message));
+      if (onInbox) {
+        try {
+          const info = await inboxInfo();
+          const box = fs.collection(db, 'households', h.hid, 'inbox', info.inboxKey, 'items');
+          unsubInbox = fs.onSnapshot(box, async snap => {
+            for (const ch of snap.docChanges()) {
+              if (ch.type !== 'added') continue;
+              try { await onInbox({ id: ch.doc.id, ...ch.doc.data() }); await fs.deleteDoc(ch.doc.ref); } catch (e) { console.warn('melding', e); }
+            }
+          }, e => console.warn('postvak', e.message));
+        } catch (e) { console.warn('postvak niet gestart', e); }
+      }
     },
     push,
-    stop() { unsub && unsub(); },
+    stop() { unsub && unsub(); unsubInbox && unsubInbox(); },
   };
 }

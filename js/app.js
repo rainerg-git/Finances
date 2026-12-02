@@ -60,32 +60,37 @@ async function fixPushNames() {
   if (upd.length) { await store.put(upd); S.txs = (await store.all()).txs; }
 }
 
-// Tasker opent de app met ?k=sleutel&t=titel&m=tekst van een ING-pushmelding
+// Tasker opent de app met ?k=sleutel&t=titel&m=tekst (oude manier: de app springt even open)
 async function handlePush() {
   const q = new URLSearchParams(location.search);
   if (!q.has('k')) return;
   history.replaceState(null, '', location.pathname);
   const k = q.get('k'), t = q.get('t') || '', m = q.get('m') || '';
   if (!S.settings.pushKey || k !== S.settings.pushKey) { setTimeout(() => toast('Melding genegeerd: onbekende sleutel'), 300); return; }
-  if (/%evtprm|%ntitle|%titel|%tekst/i.test(t + m)) { setTimeout(() => toast('Tasker stuurde geen meldingstekst mee'), 300); return; }
-  const p = A.parsePush(t, m);
-  const now = new Date(), at = now.toISOString();
-  const log = [{ at, t: t.slice(0, 120), m: m.slice(0, 240), ok: !!p }, ...(S.settings.pushLog || [])].slice(0, 8);
-  if (!p) { await saveSettings({ pushLog: log }); setTimeout(() => toast('ING-melding niet herkend, zie Meer › Automatisch'), 300); return; }
-  const date = today(), time = now.toTimeString().slice(0, 5);
-  // zelfde melding op beide telefoons: zelfde id binnen een kwartier, en een bestaande gelijke melding telt niet nog eens
-  const id = 'tx_melding_' + hash(t + '|' + m + '|' + date + '|' + Math.floor(now.getTime() / 900000));
-  const dup = S.txs.some(x => x.id === id || (x.source === 'melding' && !x.deleted && x.notes === m && x.amount === p.amount && Math.abs(Date.parse(x.at) - now.getTime()) <= 15 * 60000));
-  if (!dup) {
-    const doc = { id, source: 'melding', date, time, at, name: p.name, notes: m, amount: p.amount, balance: p.balance, kind: 'Pushmelding' };
-    const docs = p.onlyBalance ? [] : [{ ...doc, ...categorize(doc, S.settings.rules) }];
-    const patch = { pushLog: log };
-    if (p.onlyBalance) patch.balanceOverride = { amount: p.balance, date, at };
-    await store.put([...docs, { ...S.settings, ...patch }]);
-    const r = await store.all(); S.settings = r.settings; S.txs = r.txs;
-  }
+  const msg = await addPush(t, m, new Date());
   S.tab = 'week';
-  setTimeout(() => toast(p.onlyBalance ? `Saldo bijgewerkt: ${eur(p.balance, true)}` : `Melding verwerkt: ${signed(p.amount)} ${p.name}`), 300);
+  if (msg) setTimeout(() => toast(msg), 300);
+}
+
+// Een ING-melding verwerken (uit de link of uit het postvak). itemId maakt de boeking op beide telefoons gelijk.
+async function addPush(t, m, when, itemId = null) {
+  if (/%evtprm|%ntitle|%titel|%tekst/i.test(t + m)) return 'Tasker stuurde geen meldingstekst mee';
+  const p = A.parsePush(t, m);
+  const at = when.toISOString();
+  const log = [{ at, t: t.slice(0, 120), m: m.slice(0, 240), ok: !!p }, ...(S.settings.pushLog || [])].slice(0, 8);
+  if (!p) { await saveSettings({ pushLog: log }); return 'ING-melding niet herkend, zie Meer › Automatisch'; }
+  const date = new Date(when.getTime() - when.getTimezoneOffset() * 60000).toISOString().slice(0, 10), time = when.toTimeString().slice(0, 5);
+  // zelfde melding op beide telefoons: zelfde id, en een bestaande gelijke melding telt niet nog eens
+  const id = 'tx_melding_' + hash(itemId || (t + '|' + m + '|' + date + '|' + Math.floor(when.getTime() / 900000)));
+  const dup = S.txs.some(x => x.id === id || (x.source === 'melding' && !x.deleted && x.notes === m && x.amount === p.amount && Math.abs(Date.parse(x.at) - when.getTime()) <= 15 * 60000));
+  if (dup) return null;
+  const doc = { id, source: 'melding', date, time, at, name: p.name, notes: m, amount: p.amount, balance: p.balance, kind: 'Pushmelding' };
+  const docs = p.onlyBalance ? [] : [{ ...doc, ...categorize(doc, S.settings.rules) }];
+  const patch = { pushLog: log };
+  if (p.onlyBalance) patch.balanceOverride = { amount: p.balance, date, at };
+  await store.put([...docs, { ...S.settings, ...patch }]);
+  const r = await store.all(); S.settings = r.settings; S.txs = r.txs;
+  return p.onlyBalance ? `Saldo bijgewerkt: ${eur(p.balance, true)}` : `Melding verwerkt: ${signed(p.amount)} ${p.name}`;
 }
 
 const SP = () => ({ ...S.settings, plans: S.plans || [], overrides: S.ovr || [] });
@@ -726,15 +731,12 @@ const SUBS = {
       <pre class="box" id="aiText">${esc(aiSummary(m))}</pre><button class="btn" data-act="copyAi">Kopieer</button></div>`;
   },
   tasker() {
-    if (!S.settings.pushKey) { const k = Array.from(crypto.getRandomValues(new Uint8Array(9)), b => b.toString(36).padStart(2, '0')).join('').slice(0, 14); saveSettings({ pushKey: k }); }
-    const url = `${location.origin}${location.pathname}?k=${S.settings.pushKey || ''}&t=%titel&m=%tekst`;
     const log = S.settings.pushLog || [];
-    return back('Automatisch via ING-meldingen') + `<div class="card"><p class="muted" style="margin-top:0">Met de app Tasker op Android komt elke ING-pushmelding vanzelf in Finances: de boeking verschijnt meteen op Rekening, en het saldo loopt mee. Bij het volgende ING-bestand koppelt de app de melding aan de echte boeking, zodat niets dubbel telt.</p>
-      <h3>Deze link zet je in Tasker</h3><pre class="box" id="tUrl" style="white-space:pre-wrap;word-break:break-all;font-size:13px">${esc(url)}</pre><button class="btn small" data-act="copyUrl">Link kopiëren</button>
-      <p class="small muted">De sleutel in de link zorgt dat alleen jullie telefoons meldingen kunnen toevoegen. Deel hem niet.</p></div>
+    return back('Automatisch via ING-meldingen') + `<div class="card"><p class="muted" style="margin-top:0">Met de app Tasker op Android komt elke ING-pushmelding vanzelf in Finances, zonder dat de app openspringt. Tasker zet de melding in jullie eigen postvak; de app haalt hem daar op, versleutelt hem en gooit het postvak leeg. Bij het volgende ING-bestand koppelt de app de melding aan de echte boeking, zodat niets dubbel telt.</p></div>
+      <div class="card" id="taskerBox"><p class="muted">Bezig…</p></div>
       <div class="card"><h3 style="margin-top:0">Melding testen</h3><p class="small muted">Plak hier de tekst van een ING-melding om te zien wat de app ervan maakt. Er wordt niets opgeslagen.</p>
       <div class="field"><input id="ptest" placeholder="Bijv. € 12,34 betaald bij Albert Heijn"></div><div id="presult" class="small"></div></div>
-      ${log.length ? `<div class="card"><h3 style="margin-top:0">Laatst ontvangen</h3><div class="list">${log.map(l => `<div class="row"><span class="l"><span class="t">${esc((l.t + ' ' + l.m).trim().slice(0, 80))}</span><em>${fmtAt(l.at)} · ${l.ok ? 'verwerkt' : '<span class="neg">niet herkend</span>'}</em></span></div>`).join('')}</div></div>` : ''}`;
+      ${log.length ? `<div class="card"><h3 style="margin-top:0">Laatst ontvangen</h3><div class="list">${log.map(l => `<div class="row"><span class="l"><span class="t">${esc((l.t + ' · ' + l.m).trim().slice(0, 120))}</span><em>${fmtAt(l.at)} · ${l.ok ? 'verwerkt' : '<span class="neg">niet herkend</span>'}</em></span></div>`).join('')}</div></div>` : ''}`;
   },
   samen() {
     return back('Samen gebruiken') + `<div class="card" id="syncBox"><p class="muted">Bezig…</p></div>`;
@@ -927,12 +929,26 @@ async function renderSync() {
   } catch (e) { box.innerHTML = `<p class="neg">Synchronisatie niet bereikbaar: ${esc(e.message)}</p>`; }
 }
 
+async function renderTasker() {
+  const box = $('#taskerBox'); if (!box) return;
+  let info = null;
+  try { const F = await import('./sync-firebase.js'); if (F.configured()) info = await F.inboxInfo(); } catch (e) { console.warn(e); }
+  if (!info) { box.innerHTML = `<h3 style="margin-top:0">Eerst Samen gebruiken instellen</h3><p class="muted">Het postvak hoort bij jullie gedeelde opslag. Stel eerst Meer › Samen gebruiken in, dan verschijnt hier wat je in Tasker zet.</p><button class="btn small" data-act="sub" data-sub="samen">Naar Samen gebruiken</button>`; return; }
+  const url = `https://firestore.googleapis.com/v1/projects/${info.projectId}/databases/(default)/documents/households/${info.hid}/inbox/${info.inboxKey}/items?key=${info.apiKey}`;
+  const body = '{"fields":{"t":{"stringValue":"%titel"},"m":{"stringValue":"%tekst"},"at":{"stringValue":"%TIMEMS"}}}';
+  const blk = (id, label, v) => `<p class="small" style="margin:12px 0 4px"><b>${label}</b></p><pre class="box" id="${id}" style="white-space:pre-wrap;word-break:break-all;font-size:12.5px;margin:0">${esc(v)}</pre><button class="btn small ghost" data-act="copyEl" data-el="${id}" style="margin-top:6px">Kopiëren</button>`;
+  box.innerHTML = `<h3 style="margin-top:0">Dit zet je in Tasker (HTTP Request)</h3>
+    <p class="small muted" style="margin:0">Methode <b>POST</b>, header <b>Content-Type:application/json</b>.</p>
+    ${blk('tUrl', 'URL', url)}${blk('tBody', 'Body', body)}
+    <p class="small muted">In de URL zit een geheime sleutel: alleen met die sleutel kan Tasker iets in jullie postvak zetten. Deel hem niet.</p>`;
+}
+
 async function startSync() {
   try {
     const F = await import('./sync-firebase.js');
     if (!F.configured()) return;
     const user = await F.currentUser(); if (!user) return;
-    const s = await F.makeSyncer(st => { S.sync = st; if (S.sub === 'samen') renderSync(); });
+    const s = await F.makeSyncer(st => { S.sync = st; if (S.sub === 'samen') renderSync(); }, async it => { const ms = Number(it.at); await addPush(String(it.t || ''), String(it.m || ''), new Date(ms > 1e12 ? ms : Date.now()), it.id); });
     if (s) { S.sync = 'verbinden…'; await store.setSyncer(s); }
   } catch (e) { console.warn('sync niet gestart', e); }
 }
@@ -946,6 +962,7 @@ function render() {
   $('#main').innerHTML = v;
   drawAll();
   if (S.sub === 'samen') renderSync();
+  if (S.sub === 'tasker') renderTasker();
   const drop = $('#drop');
   if (drop) {
     $('#file').onchange = e => importFiles([...e.target.files]);
@@ -990,6 +1007,7 @@ document.addEventListener('click', async e => {
   if (a === 'sub') { S.tab = 'meer'; S.sub = el.dataset.sub || null; S.importResult = ''; window.scrollTo(0, 0); return render(); }
   if (a === 'cardswap') { const cs = [...new Set(S.txs.map(cardOf).filter(Boolean))].sort(); const cur = cs.map(c => whoOf({ notes: 'Pasvolgnr: ' + c })); const map = {}; cs.forEach((c, i) => { map[c] = cur[i] === 0 ? 1 : 0; }); await saveSettings({ cards: map }); toast('Passen omgewisseld'); return render(); }
   if (a === 'ovEdit') return ovrSheet(el.dataset.cat, el.dataset.ws, Number(el.dataset.auto));
+  if (a === 'copyEl') { try { await navigator.clipboard.writeText($('#' + el.dataset.el).textContent); toast('Gekopieerd'); } catch { toast('Kopiëren lukte niet, selecteer de tekst zelf'); } return; }
   if (a === 'copyUrl') { try { await navigator.clipboard.writeText($('#tUrl').textContent); toast('Link gekopieerd'); } catch { toast('Kopiëren lukte niet, selecteer de link zelf'); } return; }
   if (a === 'planAdd') return planSheet(null, el.dataset.d);
   if (a === 'planEdit') return planSheet(el.dataset.id);

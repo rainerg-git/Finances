@@ -14,7 +14,20 @@ service cloud.firestore {
         && request.resource.data.members.size() == resource.data.members.size() + 1
         && request.resource.data.members.hasAll([request.auth.uid])
         && resource.data.members.size() < 4;
+      // een lid mag de sleutel van het meldingen-postvak zetten
+      allow update: if request.auth != null && request.auth.uid in resource.data.members
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['inboxKey']);
       allow list, delete: if false;
+
+      // postvak voor ING-meldingen van Tasker: erin zetten kan alleen met de geheime sleutel
+      match /inbox/{key}/items/{id} {
+        allow create: if key == get(/databases/$(database)/documents/households/$(hid)).data.inboxKey
+          && request.resource.data.keys().hasOnly(['t', 'm', 'at'])
+          && request.resource.data.t is string && request.resource.data.t.size() < 300
+          && request.resource.data.m is string && request.resource.data.m.size() < 1000;
+        allow read, delete: if request.auth != null
+          && request.auth.uid in get(/databases/$(database)/documents/households/$(hid)).data.members;
+      }
 
       match /docs/{docId} {
         allow read, write: if request.auth != null
