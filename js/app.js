@@ -55,7 +55,7 @@ async function handlePush() {
   history.replaceState(null, '', location.pathname);
   const k = q.get('k'), t = q.get('t') || '', m = q.get('m') || '';
   if (!S.settings.pushKey || k !== S.settings.pushKey) { setTimeout(() => toast('Melding genegeerd: onbekende sleutel'), 300); return; }
-  if (/%evtprm|%ntitle/i.test(t + m)) { setTimeout(() => toast('Tasker stuurde geen meldingstekst mee'), 300); return; }
+  if (/%evtprm|%ntitle|%titel|%tekst/i.test(t + m)) { setTimeout(() => toast('Tasker stuurde geen meldingstekst mee'), 300); return; }
   const p = A.parsePush(t, m);
   const now = new Date(), at = now.toISOString();
   const log = [{ at, t: t.slice(0, 120), m: m.slice(0, 240), ok: !!p }, ...(S.settings.pushLog || [])].slice(0, 8);
@@ -713,7 +713,7 @@ const SUBS = {
   },
   tasker() {
     if (!S.settings.pushKey) { const k = Array.from(crypto.getRandomValues(new Uint8Array(9)), b => b.toString(36).padStart(2, '0')).join('').slice(0, 14); saveSettings({ pushKey: k }); }
-    const url = `${location.origin}${location.pathname}?k=${S.settings.pushKey || ''}&t=%t&m=%m`;
+    const url = `${location.origin}${location.pathname}?k=${S.settings.pushKey || ''}&t=%titel&m=%tekst`;
     const log = S.settings.pushLog || [];
     return back('Automatisch via ING-meldingen') + `<div class="card"><p class="muted" style="margin-top:0">Met de app Tasker op Android komt elke ING-pushmelding vanzelf in Finances: de boeking verschijnt meteen op Rekening, en het saldo loopt mee. Bij het volgende ING-bestand koppelt de app de melding aan de echte boeking, zodat niets dubbel telt.</p>
       <h3>Deze link zet je in Tasker</h3><pre class="box" id="tUrl" style="white-space:pre-wrap;word-break:break-all;font-size:13px">${esc(url)}</pre><button class="btn small" data-act="copyUrl">Link kopiëren</button>
