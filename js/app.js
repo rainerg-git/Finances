@@ -78,6 +78,11 @@ async function handlePush() {
 async function addPush(t, m, when, itemId = null) {
   if (/%evtprm|%ntitle|%titel|%tekst/i.test(t + m)) return 'Tasker stuurde geen meldingstekst mee';
   const at = when.toISOString();
+  if (t === 'Finances-test') {
+    await saveSettings({ pushLog: [{ at, t: 'Verbindingstest', m: 'postvak werkt', ok: true }, ...(S.settings.pushLog || [])].slice(0, 8) });
+    toast('Verbindingstest ontvangen: het postvak werkt');
+    return null;
+  }
   // alleen de gekozen rekening (en/of-rekening op ...918); meldingen van een andere rekening overslaan
   if (!A.pushFromAccount(t + ' ' + m, S.settings.pushAccount)) {
     await saveSettings({ pushLog: [{ at, t: t.slice(0, 120), m: m.slice(0, 240), ok: false, skip: true }, ...(S.settings.pushLog || [])].slice(0, 8) });
@@ -1137,7 +1142,7 @@ async function renderTasker() {
   try { const F = await import('./sync-firebase.js'); if (F.configured()) info = await F.inboxInfo(); } catch (e) { console.warn(e); }
   if (!info) { box.innerHTML = `<h3 style="margin-top:0">Eerst Samen gebruiken instellen</h3><p class="muted">Het postvak hoort bij jullie gedeelde opslag. Stel eerst Meer › Samen gebruiken in, dan verschijnt hier wat je in Tasker zet.</p><button class="btn small" data-act="sub" data-sub="samen">Naar Samen gebruiken</button>`; return; }
   const url = `https://firestore.googleapis.com/v1/projects/${info.projectId}/databases/(default)/documents/households/${info.hid}/inbox/${info.inboxKey}/items?key=${info.apiKey}`;
-  S.taskerJs = taskerJs(url);
+  S.taskerJs = taskerJs(url); S.inboxUrl = url;
   box.innerHTML = `<h3 style="margin-top:0">Zo stel je Tasker in</h3>
     <ol class="small" style="padding-left:18px;margin:0 0 10px">
       <li>Tik hieronder op <b>Code kopiëren</b>.</li>
@@ -1146,6 +1151,7 @@ async function renderTasker() {
       <li>Druk op ▶ om te testen. Je ziet "Toegevoegd aan Finances" of een foutcode.</li>
     </ol>
     <button class="btn" data-act="copyJs">Code kopiëren</button> <button class="btn ghost" data-act="dlTask">Of: taak downloaden</button>
+    <div style="margin-top:12px"><button class="btn small ghost" data-act="inboxTest">Verbinding testen</button> <span class="small muted" id="inboxTestRes">Stuurt een testbericht langs dezelfde weg als Tasker.</span></div>
     <p class="small muted">De code stuurt de ING-melding naar jullie eigen postvak. Er zit een geheime sleutel in: deel hem niet.</p>
     <details><summary class="small muted">Code bekijken</summary><pre class="box" style="white-space:pre-wrap;word-break:break-all;font-size:12px">${esc(S.taskerJs)}</pre></details>`;
 }
@@ -1215,6 +1221,15 @@ document.addEventListener('click', async e => {
   if (a === 'sub') { S.tab = 'meer'; S.sub = el.dataset.sub || null; S.importResult = ''; window.scrollTo(0, 0); return render(); }
   if (a === 'cardswap') { const cs = [...new Set(S.txs.map(cardOf).filter(Boolean))].sort(); const cur = cs.map(c => whoOf({ notes: 'Pasvolgnr: ' + c })); const map = {}; cs.forEach((c, i) => { map[c] = cur[i] === 0 ? 1 : 0; }); await saveSettings({ cards: map }); toast('Passen omgewisseld'); return render(); }
   if (a === 'catNew') return catEditSheet(null);
+  if (a === 'inboxTest') {
+    const res = $('#inboxTestRes'); if (!S.inboxUrl) return;
+    res.textContent = 'Versturen…';
+    try {
+      const r = await fetch(S.inboxUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: { t: { stringValue: 'Finances-test' }, m: { stringValue: 'test' }, at: { stringValue: String(Date.now()) } } }) });
+      res.innerHTML = r.ok ? 'Verstuurd. Binnen een paar seconden hoort onderaan "Verbindingstest" te verschijnen.' : `<span class="neg">Fout ${r.status}: ${esc((await r.text()).slice(0, 120))}</span>`;
+    } catch (e) { res.innerHTML = `<span class="neg">Versturen mislukt: ${esc(e.message)}</span>`; }
+    return;
+  }
   if (a === 'incEdit') return incSheet();
   if (a === 'fixEdit') return fixSheet(el.dataset.key, el.dataset.date, Number(el.dataset.auto), el.dataset.name);
   if (a === 'ruleDel') return saveSettings({ rules: (S.settings.rules || []).filter((_, i) => i !== Number(el.dataset.i)) });
