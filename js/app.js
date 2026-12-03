@@ -53,7 +53,7 @@ async function load() {
 async function fixPushNames() {
   const upd = [];
   for (const t of S.txs) {
-    if (t.source !== 'melding' || t.deleted || t.nameFixed === 2 || !t.notes) continue;
+    if (t.source !== 'melding' || t.deleted || t.nameFixed === 2 || t.transferIn || !t.notes) continue;
     // melding van een andere rekening (van vóór het filter): weghalen
     if (!A.pushFromAccount(t.notes, S.settings.pushAccount)) { upd.push({ ...t, deleted: true, nameFixed: 2 }); continue; }
     const p = A.parsePush('', t.notes);
@@ -74,6 +74,9 @@ async function handlePush() {
   if (msg) setTimeout(() => toast(msg), 300);
 }
 
+// naam van de ontvanger in een overgeslagen melding (voor 'ging naar onze gezamenlijke rekening')
+const skipName = l => { if (l.n) return l.n; const q = A.parsePush(l.t || '', l.m || ''); return q && !q.onlyBalance && q.amount < 0 && q.name !== 'ING-melding' ? q.name : ''; };
+
 // Een ING-melding verwerken (uit de link of uit het postvak). itemId maakt de boeking op beide telefoons gelijk.
 async function addPush(t, m, when, itemId = null) {
   if (/%evtprm|%ntitle|%titel|%tekst/i.test(t + m)) return 'Tasker stuurde geen meldingstekst mee';
@@ -84,20 +87,32 @@ async function addPush(t, m, when, itemId = null) {
     return null;
   }
   // alleen de gekozen rekening (en/of-rekening op ...918); meldingen van een andere rekening overslaan
+  let p = null, transfer = false;
   if (!A.pushFromAccount(t + ' ' + m, S.settings.pushAccount)) {
-    await saveSettings({ pushLog: [{ at, t: t.slice(0, 120), m: m.slice(0, 240), ok: false, skip: true }, ...(S.settings.pushLog || [])].slice(0, 8) });
-    return null;
+    // van de andere eigen rekening naar de gezamenlijke rekening: telt als bijschrijving
+    const q = A.parsePush(t, m);
+    const joint = (S.settings.jointNames || []).map(n => n.toLowerCase());
+    if (q && !q.onlyBalance && q.amount < 0 && joint.some(n => n && q.name.toLowerCase().includes(n))) {
+      const from = A.pushAccounts(t + ' ' + m)[0];
+      p = { amount: -q.amount, name: 'Overboeking' + (from ? ' van *' + from : ' van eigen rekening'), balance: null };
+      transfer = true;
+    } else {
+      await saveSettings({ pushLog: [{ at, t: t.slice(0, 120), m: m.slice(0, 240), ok: false, skip: true, n: q && q.amount < 0 ? q.name : '' }, ...(S.settings.pushLog || [])].slice(0, 8) });
+      return null;
+    }
   }
-  const p = A.parsePush(t, m);
+  if (!p) p = A.parsePush(t, m);
   const log = [{ at, t: t.slice(0, 120), m: m.slice(0, 240), ok: !!p }, ...(S.settings.pushLog || [])].slice(0, 8);
   if (!p) { await saveSettings({ pushLog: log }); return 'ING-melding niet herkend, zie Meer › Automatisch'; }
   const date = new Date(when.getTime() - when.getTimezoneOffset() * 60000).toISOString().slice(0, 10), time = when.toTimeString().slice(0, 5);
   // zelfde melding op beide telefoons: zelfde id, en een bestaande gelijke melding telt niet nog eens
   const id = 'tx_melding_' + hash(itemId || (t + '|' + m + '|' + date + '|' + Math.floor(when.getTime() / 900000)));
-  const dup = S.txs.some(x => x.id === id || (x.source === 'melding' && !x.deleted && x.notes === m && x.amount === p.amount && Math.abs(Date.parse(x.at) - when.getTime()) <= 15 * 60000));
+  const near = x => x.source === 'melding' && !x.deleted && x.amount === p.amount && Math.abs(Date.parse(x.at) - when.getTime()) <= 15 * 60000;
+  // dezelfde overboeking kan twee meldingen geven: "betaald" van de andere rekening en "ontvangen" op deze
+  const dup = S.txs.some(x => x.id === id || (near(x) && (x.notes === m || x.transferIn || transfer)));
   if (dup) return null;
-  const doc = { id, source: 'melding', date, time, at, name: p.name, notes: m, amount: p.amount, balance: p.balance, kind: 'Pushmelding' };
-  const docs = p.onlyBalance ? [] : [{ ...doc, ...categorize(doc, S.settings.rules) }];
+  const doc = { id, source: 'melding', date, time, at, name: p.name, notes: m, amount: p.amount, balance: p.balance, kind: 'Pushmelding', nameFixed: 2, ...(transfer ? { transferIn: true, category: 'intern' } : {}) };
+  const docs = p.onlyBalance ? [] : [transfer ? doc : { ...doc, ...categorize(doc, S.settings.rules) }];
   const patch = { pushLog: log };
   if (p.onlyBalance) patch.balanceOverride = { amount: p.balance, date, at };
   await store.put([...docs, { ...S.settings, ...patch }]);
@@ -868,10 +883,11 @@ const SUBS = {
     return back('Automatisch via ING-meldingen') + `<div class="card"><p class="muted" style="margin-top:0">Met de app Tasker op Android komt elke ING-pushmelding vanzelf in Finances, zonder dat de app openspringt. Tasker zet de melding in jullie eigen postvak; de app haalt hem daar op, versleutelt hem en gooit het postvak leeg. Bij het volgende ING-bestand koppelt de app de melding aan de echte boeking, zodat niets dubbel telt.</p></div>
       <div class="card" id="taskerBox"><p class="muted">Bezig…</p></div>
       <div class="card"><h3 style="margin-top:0">Welke rekening</h3><p class="small muted">Alleen meldingen van de rekening die eindigt op deze cijfers komen in de app. Staat er in een melding geen rekeningnummer, dan telt hij wel mee. Leeg laten = alle rekeningen.</p>
-      <form id="accF" style="display:flex;gap:8px"><input id="accE" inputmode="numeric" maxlength="6" value="${esc(S.settings.pushAccount || '')}" placeholder="bijv. 918" style="flex:1"><button class="btn small">Opslaan</button></form></div>
+      <form id="accF" style="display:flex;gap:8px"><input id="accE" inputmode="numeric" maxlength="6" value="${esc(S.settings.pushAccount || '')}" placeholder="bijv. 918" style="flex:1"><button class="btn small">Opslaan</button></form>
+      ${(S.settings.jointNames || []).length ? `<p class="small muted" style="margin:10px 0 0">Overboekingen van een andere rekening naar <b>${S.settings.jointNames.map(esc).join('</b>, <b>')}</b> tellen mee als bijschrijving. <button class="link" data-act="jointClear" style="padding:0;min-height:0;font-size:13px">vergeten</button></p>` : '<p class="small muted" style="margin:10px 0 0">Geld van een andere eigen rekening naar deze rekening? Tik in "Laatst ontvangen" bij die melding op "Ging naar onze gezamenlijke rekening". Daarna telt zo\'n overboeking voortaan als bijschrijving.</p>'}</div>
       <div class="card"><h3 style="margin-top:0">Melding testen</h3><p class="small muted">Plak hier de tekst van een ING-melding om te zien wat de app ervan maakt. Er wordt niets opgeslagen.</p>
       <div class="field"><input id="ptest" placeholder="Bijv. € 12,34 betaald bij Albert Heijn"></div><div id="presult" class="small"></div></div>
-      ${log.length ? `<div class="card"><h3 style="margin-top:0">Laatst ontvangen</h3><div class="list">${log.map(l => `<div class="row"><span class="l"><span class="t">${esc((l.t + ' · ' + l.m).trim().slice(0, 120))}</span><em>${fmtAt(l.at)} · ${l.ok ? 'verwerkt' : l.skip ? 'overgeslagen, andere rekening' : '<span class="neg">niet herkend</span>'}</em></span></div>`).join('')}</div></div>` : ''}`;
+      ${log.length ? `<div class="card"><h3 style="margin-top:0">Laatst ontvangen</h3><div class="list">${log.map((l, i) => `<div class="row"><span class="l"><span class="t">${esc((l.t + ' · ' + l.m).trim().slice(0, 120))}</span><em>${fmtAt(l.at)} · ${l.ok ? 'verwerkt' : l.skip ? 'overgeslagen, andere rekening' : '<span class="neg">niet herkend</span>'}</em>${l.skip && skipName(l) ? `<button class="btn small ghost" style="margin-top:6px" data-act="jointAdd" data-i="${i}">Ging naar onze gezamenlijke rekening</button>` : ''}</span></div>`).join('')}</div></div>` : ''}`;
   },
   samen() {
     return back('Samen gebruiken') + `<div class="card" id="syncBox"><p class="muted">Bezig…</p></div>`;
@@ -1221,6 +1237,13 @@ document.addEventListener('click', async e => {
   if (a === 'sub') { S.tab = 'meer'; S.sub = el.dataset.sub || null; S.importResult = ''; window.scrollTo(0, 0); return render(); }
   if (a === 'cardswap') { const cs = [...new Set(S.txs.map(cardOf).filter(Boolean))].sort(); const cur = cs.map(c => whoOf({ notes: 'Pasvolgnr: ' + c })); const map = {}; cs.forEach((c, i) => { map[c] = cur[i] === 0 ? 1 : 0; }); await saveSettings({ cards: map }); toast('Passen omgewisseld'); return render(); }
   if (a === 'catNew') return catEditSheet(null);
+  if (a === 'jointClear') return saveSettings({ jointNames: [] });
+  if (a === 'jointAdd') {
+    const l = (S.settings.pushLog || [])[Number(el.dataset.i)]; const n = l && skipName(l); if (!n) return;
+    await saveSettings({ jointNames: [...new Set([...(S.settings.jointNames || []), n])], pushLog: S.settings.pushLog.filter(x => x !== l) });
+    const msg = await addPush(l.t, l.m, new Date(l.at));
+    toast(msg || 'Onthouden'); return render();
+  }
   if (a === 'inboxTest') {
     const res = $('#inboxTestRes'); if (!S.inboxUrl) return;
     res.textContent = 'Versturen…';

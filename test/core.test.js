@@ -164,3 +164,12 @@ test('eenmalig hoger salaris loopt niet door in de verwachting, en is zelf aan t
   assert.equal(A.adjusted({ fixedAdj: { [it.key + '@2027-02']: 123400 } }, it, d), 123400);
   assert.equal(A.adjusted({ fixedAdj: { [it.key]: { amount: 99900, from: '2027-03' } } }, it, d), it.amount);
 });
+
+test('overboeking van de andere eigen rekening wordt herkend', () => {
+  const m = '-0,01 EUR van rekening *860.\nNaar: Mw X Voorbeeld,Hr Y Voorbeeld';
+  assert.equal(A.pushFromAccount(m, '918'), false);
+  const q = A.parsePush('Bedrag betaald', m);
+  assert.equal(q.amount, -1);
+  assert.ok(q.name.toLowerCase().includes('mw x voorbeeld'));
+  assert.equal(A.pushAccounts(m)[0], '860');
+});
