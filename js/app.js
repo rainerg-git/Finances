@@ -248,7 +248,7 @@ function fixSheet(key, date, auto, name) {
 
 function txRow(t) {
   const c = catById(t.category);
-  const meta = [t.post ? '<span class="dot"></span>' + esc(t.post) : esc(c.name), whoLabel(t.who) && esc(whoLabel(t.who)), t.source === 'manual' ? (t.cash ? 'contant' : 'zelf ingevoerd') : t.source === 'melding' ? 'via pushmelding' : '', t.oneOff ? 'eenmalig' : '', !t.sure && t.source === 'ing' ? '<span class="acc">nog indelen</span>' : ''].filter(Boolean).join(' · ');
+  const meta = [t.post ? '<span class="dot"></span>' + esc(t.post) : esc(c.name), whoLabel(t.who) && esc(whoLabel(t.who)), t.bookDate && t.date !== t.bookDate ? 'betaald ' + fmtShort(t.date) : '', t.source === 'manual' ? (t.cash ? 'contant' : 'zelf ingevoerd') : t.source === 'melding' ? 'via pushmelding' : '', t.oneOff ? 'eenmalig' : '', !t.sure && t.source === 'ing' ? '<span class="acc">nog indelen</span>' : ''].filter(Boolean).join(' · ');
   return `<button class="row" data-act="edit" data-id="${esc(t.id)}"><span class="l"><span class="t">${esc(t.label || nice(t.name) || c.name)}</span><em>${meta}</em></span><span class="n ${t.amount > 0 ? 'pos' : ''}">${signed(t.amount)}</span></button>`;
 }
 
@@ -287,9 +287,9 @@ function updatedLine(bal) {
 }
 
 // Boekingen gegroepeerd per dag, elke dag een eigen kader met het dagtotaal
-function dayCards(txs) {
+function dayCards(txs, byBook = false) {
   const days = [];
-  for (const t of txs) { if (!days.length || days[days.length - 1].date !== t.date) days.push({ date: t.date, list: [] }); days[days.length - 1].list.push(t); }
+  for (const t of txs) { const d = byBook ? t.bookDate || t.date : t.date; if (!days.length || days[days.length - 1].date !== d) days.push({ date: d, list: [] }); days[days.length - 1].list.push(t); }
   return days.map(d => { const sum = d.list.reduce((a, t) => a + t.amount, 0); return `<section class="daycard"><header><span>${fmtDay(d.date)}</span><span class="n ${sum > 0 ? 'pos' : 'muted'}">${signed(sum)}</span></header><div class="list">${d.list.map(txRow).join('')}</div></section>`; }).join('');
 }
 
@@ -305,9 +305,11 @@ function viewWeek() {
   const pw = bal ? A.projectTo(S.txs, SP(), t0, weekEnd) : null;
   const pm = bal ? A.projectTo(S.txs, SP(), t0, monthEnd) : null;
   const al = activeAlerts();
-  const all = visible().filter(t => t.source === 'ing' || t.source === 'melding').sort((x, y) => x.date < y.date ? 1 : x.date > y.date ? -1 : (x.seq ?? 0) - (y.seq ?? 0));
+  // zoals in de ING-app: per boekdatum (een pinbetaling van gisteravond kan vandaag geboekt zijn)
+  const bd = t => t.bookDate || t.date;
+  const all = visible().filter(t => t.source === 'ing' || t.source === 'melding').sort((x, y) => bd(x) < bd(y) ? 1 : bd(x) > bd(y) ? -1 : (x.seq ?? 0) - (y.seq ?? 0));
   const lim = S.limit || 60;
-  const list = dayCards(all.slice(0, lim));
+  const list = dayCards(all.slice(0, lim), true);
   const prog = (label, date, p) => { const x = A.toDate(date); return `<div class="stat"><span>${label}</span><b class="n" ${balStyle(p.amount)}>${eur(p.amount)}</b><span>verwacht op ${DAYS[(x.getDay() + 6) % 7]} ${fmtShort(date)}</span></div>`; };
   return `<div class="acct"${bal ? ` style="background:radial-gradient(ellipse 70% 60% at 50% 18%, ${balHsl(bal.amount, .13)}, transparent 70%)"` : ''}>
     <div class="muted">Betaalrekening</div>
