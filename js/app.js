@@ -196,6 +196,23 @@ function balHsl(c, alpha = 1) {
   return `hsl(${h.toFixed(0)} ${sat.toFixed(0)}% ${l.toFixed(0)}% / ${alpha})`;
 }
 const balStyle = c => `style="color:${balHsl(c)}"`;
+// eenmalige uitgaven: wel meenemen in de verwachting, gespreid over het jaar
+function incRow(v, per) {
+  const inc = A.incidental(S.txs, today(), S.settings);
+  if (!v) return '';
+  return `<div class="catrow tap" role="button" tabindex="0" data-act="incEdit"><div class="ct"><span>Eenmalig en incidenteel${inc.manual ? ' <span class="tag acc">aangepast</span>' : ''}</span><span class="n"><b>± ${eur(v)}</b> <span class="muted">per ${per}</span></span></div><div class="cbar exp"><i style="width:4%"></i></div></div>`;
+}
+function incSheet() {
+  const auto = A.incidental(S.txs, today(), { ...S.settings, incidentalMonthly: null });
+  const cur = S.settings.incidentalMonthly;
+  openSheet(`<div class="hd"><h2 style="margin:0">Eenmalig en incidenteel</h2><button class="iconbtn" data-act="close" aria-label="Sluiten">×</button></div>
+  <p class="muted" style="margin-top:0">Boekingen die jullie op <b>eenmalig</b> zetten (een weekendje weg, een nieuwe wasmachine) tellen niet mee in de gewone gemiddelden. Maar zulke uitgaven komen wel vaker voor. Daarom rekent de app ze gespreid mee in de verwachting: de afgelopen 12 maanden ${auto.count} ${auto.count === 1 ? 'boeking' : 'boekingen'}, samen ${eur(auto.total || 0)}, dus ± <b class="n">${eur(auto.perMonth)}</b> per maand.${auto.rising ? ' De laatste drie maanden waren het er meer; dat telt voor de helft mee.' : ''}</p>
+  <form id="incF"><label class="small muted">Zelf een bedrag per maand kiezen</label><input class="amount" id="i_amount" inputmode="decimal" value="${((cur ?? auto.perMonth) / 100).toFixed(0)}" required>
+  <button class="btn wide">Gebruik dit bedrag</button>${cur != null ? `<button type="button" class="link" id="i_reset" style="display:block;margin:12px auto 0">Terug naar automatisch (± ${eur(auto.perMonth)})</button>` : ''}</form>`);
+  $('#incF').onsubmit = async e => { e.preventDefault(); const v = parseEuro($('#i_amount').value); if (!Number.isFinite(v) || v < 0) return toast('Vul een bedrag in'); await saveSettings({ incidentalMonthly: Math.abs(v) }); closeSheet(); toast('Aangepast'); };
+  const r = $('#i_reset'); if (r) r.onclick = async () => { await saveSettings({ incidentalMonthly: null }); closeSheet(); toast('Weer automatisch'); };
+}
+
 // verwachte vaste post (salaris, huur): tik om het bedrag aan te passen
 function expRow(it) {
   if (!it.key) return `<div class="row"><span class="l"><span class="t">${esc(nice(it.name))}</span><em>${fmtDay(it.date)} · verwacht</em></span><span class="n ${it.amount > 0 ? 'pos' : ''}">${signed(it.amount)}</span></div>`;
@@ -320,7 +337,8 @@ function viewCat() {
   const rows = cats.map(c => ({ c, now: future ? 0 : A.spentInWeek(S.txs, ws, c.id), auto: wk(c, A.weeklyAverage(S.txs, t0, c.id, 12)), ov: future || isNow ? ovrOf(ws, c.id)?.amount ?? null : null, plan: future || isNow ? A.plannedIn(S.plans, ws, we, lastBank, c.id) : 0 })).filter(r => r.now > 0 || r.auto >= 500 || r.plan > 0 || r.ov != null);
   rows.forEach(r => { r.avg = r.ov ?? r.auto; });
   rows.sort((a, b) => Math.max(b.auto + b.plan, b.now) - Math.max(a.auto + a.plan, a.now));
-  const totNow = rows.reduce((a, r) => a + r.now, 0), totAvg = rows.reduce((a, r) => a + r.avg, 0), totPlan = rows.reduce((a, r) => a + r.plan, 0);
+  const incW = future ? Math.round(A.incidental(S.txs, t0, S.settings).perDay * 7) : 0;
+  const totNow = rows.reduce((a, r) => a + r.now, 0), totAvg = rows.reduce((a, r) => a + r.avg, 0) + incW, totPlan = rows.reduce((a, r) => a + r.plan, 0);
   const max = Math.max(...rows.map(r => Math.max(r.now, r.avg + r.plan)), 1);
   // vaste posten: echte boekingen (verleden) of verwachte (toekomst / rest van deze week)
   const bankFixed = A.effective(S.txs).filter(t => t.source === 'ing' && t.date >= ws && t.date <= we && (catById(t.category).type === 'vast' || catById(t.category).type === 'inkomen' || t.amount > 0));
@@ -349,7 +367,7 @@ function viewCat() {
       ${proj ? `<div class="stat"><span>Saldo eind van de week</span><b class="n" ${balStyle(proj.amount)}>${eur(proj.amount)}</b><span>verwacht op zo ${fmtShort(we)}</span></div>` : ''}
     </div>
     ${!future && !hasData ? `<div class="warn">Er zijn nog geen bankgegevens van deze week. Lees een nieuw ING-bestand in om hem te vullen.</div>` : partial ? `<p class="small muted">Bankgegevens tot en met ${fmtShort(lastBank)}.</p>` : ''}
-    <section class="daycard" style="margin-top:14px"><header><span>Per categorie</span></header>${rows.map(row).join('')}${future ? `<p class="small muted legend"><i class="exp"></i> verwacht${totPlan ? ' <i class="pl"></i> gepland' : ''} · tik op een regel om aan te passen</p>` : `<p class="small muted legend"><i></i> deze week <s></s> gemiddelde week <i class="over"></i> boven gemiddeld · tik op een regel voor de boekingen</p>`}</section>
+    <section class="daycard" style="margin-top:14px"><header><span>Per categorie</span></header>${rows.map(row).join('')}${incRow(incW, 'week')}${future ? `<p class="small muted legend"><i class="exp"></i> verwacht${totPlan ? ' <i class="pl"></i> gepland' : ''} · tik op een regel om aan te passen</p>` : `<p class="small muted legend"><i></i> deze week <s></s> gemiddelde week <i class="over"></i> boven gemiddeld · tik op een regel voor de boekingen</p>`}</section>
     ${planSection(ws, we, lastBank, future || isNow, future ? A.addDays(ws, 5) : t0, cyc)}
     <section class="daycard"><header><span>Vaste lasten en inkomsten</span></header>${fixedList ? `<div class="list">${fixedList}</div>` : '<p class="small muted" style="margin:8px 0 10px">Geen vaste lasten deze week.</p>'}</section>
   </div>`;
@@ -368,7 +386,8 @@ function viewMonth() {
   const rows = cats.map(c => { const e = A.expectedInMonth(S.txs, t0, m, c.id), pl = future || isNow ? A.plannedIn(S.plans, ms, me, lastBank, c.id) : 0; return { c, now: future ? 0 : A.spentInMonth(S.txs, m, c.id), avg: e.avg, exp: e.amount + pl, plan: pl, peak: (future || isNow) && e.peak }; })
     .filter(r => r.now > 0 || r.avg >= 2000 || r.plan > 0);
   rows.sort((a, b) => Math.max(b.avg, b.now) - Math.max(a.avg, a.now));
-  const totNow = rows.reduce((a, r) => a + r.now, 0), totAvg = rows.reduce((a, r) => a + r.avg, 0), totExp = rows.reduce((a, r) => a + r.exp, 0);
+  const incM = future ? A.incidental(S.txs, t0, S.settings).perMonth : 0;
+  const totNow = rows.reduce((a, r) => a + r.now, 0), totAvg = rows.reduce((a, r) => a + r.avg, 0) + incM, totExp = rows.reduce((a, r) => a + r.exp, 0) + incM;
   const max = Math.max(...rows.map(r => Math.max(r.now, r.avg, r.exp)), 1);
   const bankFixed = A.effective(S.txs).filter(t => t.source === 'ing' && t.date >= ms && t.date <= me && (catById(t.category).type === 'vast' || catById(t.category).type === 'inkomen' || t.amount > 0));
   const expFrom = future ? ms : A.addDays(lastBank || t0, 1);
@@ -410,7 +429,7 @@ function viewMonth() {
     </div>
     ${!future && !hasData ? `<div class="warn">Er zijn geen bankgegevens van deze maand.</div>` : partial ? `<p class="small muted">Bankgegevens tot en met ${fmtShort(lastBank)}.</p>` : ''}
     ${peaks.length && totExp - totAvg >= 2500 ? `<div class="warn">${mName[0].toUpperCase() + mName.slice(1)} ${['11', '12'].includes(m.slice(5)) ? 'is meestal duurder dan een gewone maand, door feestdagen en cadeaus' : 'was vorig jaar duidelijk duurder dan een gewone maand'}. Reken op ongeveer ${eur(totExp - totAvg)} extra${peaks.length ? ', vooral bij ' + peaks.slice(0, 3).map(r => r.c.name.toLowerCase()).join(', ') : ''}.</div>` : ''}
-    <section class="daycard" style="margin-top:14px"><header><span>Per categorie</span></header>${rows.map(row).join('')}${future ? '<p class="small muted" style="margin:4px 0 12px">Gestreept = verwachting, op basis van de laatste 6 maanden en dezelfde maand vorig jaar.</p>' : '<p class="small muted legend"><i></i> deze maand <s></s> gemiddelde maand <i class="over"></i> boven gemiddeld</p>'}</section>
+    <section class="daycard" style="margin-top:14px"><header><span>Per categorie</span></header>${rows.map(row).join('')}${incRow(incM, 'maand')}${future ? '<p class="small muted" style="margin:4px 0 12px">Gestreept = verwachting, op basis van de laatste 6 maanden en dezelfde maand vorig jaar.</p>' : '<p class="small muted legend"><i></i> deze maand <s></s> gemiddelde maand <i class="over"></i> boven gemiddeld</p>'}</section>
     ${planSection(ms, me, lastBank, future || isNow, future ? m + '-15' : t0, future || isNow ? A.cycleItems(S.txs, t0, future ? ms : (A.addDays(lastBank || t0, 1) > ms ? A.addDays(lastBank || t0, 1) : ms), me, S.plans) : [])}
     <section class="daycard"><header><span>Vaste lasten en inkomsten</span>${items.length ? `<span class="small muted">netto <span class="n">${signed(sumIn + sumOut)}</span></span>` : ''}</header>${items.length ? `<div class="list">${items.map(itemRow).join('')}</div>` : '<p class="small muted" style="margin:8px 0 10px">Geen vaste lasten deze maand.</p>'}</section>
   </div>`;
@@ -431,6 +450,7 @@ function monthFig(m, lastBank, t0) {
     cats[c.id + ':now'] = now;
     totNow += now; totExp += exp;
   }
+  if (future) totExp += A.incidental(S.txs, t0, S.settings).perMonth;
   const notSave = e => !['sparen', 'intern'].includes(catById(e.category).type);
   const expFrom = future ? ms : A.addDays(lastBank || t0, 1);
   const expected = !future && !isNow ? [] : A.expectedItems(S.txs, S.settings, t0, expFrom > ms ? expFrom : ms, me);
@@ -1193,6 +1213,7 @@ document.addEventListener('click', async e => {
   if (a === 'sub') { S.tab = 'meer'; S.sub = el.dataset.sub || null; S.importResult = ''; window.scrollTo(0, 0); return render(); }
   if (a === 'cardswap') { const cs = [...new Set(S.txs.map(cardOf).filter(Boolean))].sort(); const cur = cs.map(c => whoOf({ notes: 'Pasvolgnr: ' + c })); const map = {}; cs.forEach((c, i) => { map[c] = cur[i] === 0 ? 1 : 0; }); await saveSettings({ cards: map }); toast('Passen omgewisseld'); return render(); }
   if (a === 'catNew') return catEditSheet(null);
+  if (a === 'incEdit') return incSheet();
   if (a === 'fixEdit') return fixSheet(el.dataset.key, el.dataset.date, Number(el.dataset.auto), el.dataset.name);
   if (a === 'ruleDel') return saveSettings({ rules: (S.settings.rules || []).filter((_, i) => i !== Number(el.dataset.i)) });
   if (a === 'catEdit') return catEditSheet(el.dataset.id);

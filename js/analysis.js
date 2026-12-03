@@ -373,6 +373,17 @@ export function alerts(txs, settings, today) {
     const s = goalStatus(g, today);
     if (!s.onTrack && s.left > 0) out.push({ id: 'doel_' + g.id, level: 'info', title: `Spaardoel ${g.name} loopt achter`, text: `Nog ${eur(s.left)} nodig, dat is ${eur(s.perMonth)} per maand.` });
   }
+  // eenmalige uitgaven lopen op: laatste 3 maanden tegenover het gemiddelde van het jaar
+  {
+    const ref = refDate(txs, today), from3 = addDays(ref, -91), from12 = addDays(ref, -365);
+    const one = effective(txs).filter(t => t.oneOff && t.amount < 0 && t.source === 'ing');
+    const sum = (a, b) => one.filter(t => t.date >= a && t.date < b).reduce((x, t) => x - t.amount, 0);
+    const recent = sum(from3, ref) / 3, base = sum(from12, ref) / 12;
+    const planned = settings.incidentalMonthly;
+    const norm = planned != null ? planned : base;
+    if (recent > 10000 && recent > norm * 1.5) out.push({ id: 'eenmalig_' + ref.slice(0, 7), level: 'let', title: 'Meer eenmalige uitgaven dan normaal',
+      text: `De afgelopen 3 maanden gemiddeld ${eur(recent)} per maand aan eenmalige uitgaven, tegen ${eur(norm)} ${planned != null ? 'dat jullie zelf hebben ingesteld' : 'gemiddeld over het jaar'}. De voorspelling rekent met ± ${eur(Math.round(incidental(txs, today, settings).perMonth))} per maand.` });
+  }
   return out;
 }
 
@@ -454,6 +465,7 @@ export function projectTo(txs, settings, today, target) {
   if (!bal) return null;
   const fm = flowModel(txs, today);
   const yearly = [...recurring(txs, today).yearly, ...(settings.yearly || []).map(y => ({ name: y.name, amount: -Math.abs(y.amount), next: y.next }))];
+  const inc = incidental(txs, today, settings);
   let amount = bal.amount, fixed = 0, daily = 0, other = 0;
   for (let d = addDays(bal.date, 1); d <= target; d = addDays(d, 1)) {
     const x = toDate(d), dom = x.getDate();
@@ -461,7 +473,7 @@ export function projectTo(txs, settings, today, target) {
     for (const r of fm.fixed) if (Math.min(r.day, lastDom) === dom) { const v = adjusted(settings, r, d); amount += v; fixed += v; }
     for (const y of yearly) if (y.next === d) { amount += y.amount; fixed += y.amount; }
     const v = fm.perDay[(x.getDay() + 6) % 7];
-    amount += fm.otherPerDay - v; daily -= v; other += fm.otherPerDay;
+    amount += fm.otherPerDay - v - inc.perDay; daily -= v + inc.perDay; other += fm.otherPerDay;
   }
   // geplande uitgaven die nog niet door de bank zijn verwerkt
   let planned = 0;
@@ -501,6 +513,28 @@ export function spentInMonth(txs, month, cat) {
   const by = cached(txs, 'spent', () => { const o = {}; for (const t of effective(txs)) if (t.amount < 0) { const k = t.date.slice(0, 7) + '|' + t.category; o[k] = (o[k] || 0) - t.amount; } return o; });
   return by[month + '|' + cat] || 0;
 }
+// zelfde, maar zonder eenmalige boekingen (voor gemiddelden)
+function usualInMonth(txs, month, cat) {
+  const by = cached(txs, 'usual', () => { const o = {}; for (const t of modelTxs(txs)) if (t.amount < 0) { const k = t.date.slice(0, 7) + '|' + t.category; o[k] = (o[k] || 0) - t.amount; } return o; });
+  return by[month + '|' + cat] || 0;
+}
+// Eenmalige uitgaven gebeuren niet elke maand, maar wel geregeld (weekendje weg, nieuwe wasmachine).
+// Gemiddelde per dag over de laatste 12 maanden (of korter als er minder gegevens zijn), zelf aan te passen per maand.
+export function incidental(txs, today, settings = {}) {
+  if (settings.incidentalMonthly != null) return { perDay: settings.incidentalMonthly * 12 / 365, perMonth: settings.incidentalMonthly, manual: true, count: 0 };
+  return cached(txs, 'inc' + today, () => {
+    const ref = refDate(txs, today), from = addDays(ref, -365);
+    const bank = effective(txs).filter(t => t.source === 'ing');
+    const first = bank.map(t => t.date).sort()[0] || ref;
+    const days = Math.max(90, daysBetween(first > from ? first : from, ref));
+    const list = bank.filter(t => t.oneOff && t.amount < 0 && t.date >= from && t.date < ref);
+    const sum = list.reduce((a, t) => a - t.amount, 0);
+    // lopen ze de laatste drie maanden op, dan telt dat voor de helft mee
+    const from3 = addDays(ref, -91), recent = list.filter(t => t.date >= from3).reduce((a, t) => a - t.amount, 0) / Math.min(91, days);
+    const perDay = Math.max(sum / days, (sum / days + recent) / 2);
+    return { perDay, perMonth: Math.round(perDay * 365 / 12), manual: false, count: list.length, total: sum, rising: perDay > sum / days * 1.1 };
+  });
+}
 // Gemiddelde per maand over de laatste `n` volle maanden met bankgegevens
 export function monthlyAverage(txs, today, cat, n = 6) {
   const ref = refDate(txs, today);
@@ -509,7 +543,7 @@ export function monthlyAverage(txs, today, cat, n = 6) {
   // de eerste maand van het bestand is vaak niet compleet
   if (first) months = months.filter(m => m > first.slice(0, 7) || first.slice(8) === '01');
   if (!months.length) return 0;
-  return Math.round(months.reduce((a, m) => a + spentInMonth(txs, m, cat), 0) / months.length);
+  return Math.round(months.reduce((a, m) => a + usualInMonth(txs, m, cat), 0) / months.length);
 }
 // Verwachting voor een categorie in een toekomstige maand, met seizoenspiek
 // (zelfde maand vorig jaar duidelijk hoger, of december zonder historie)
@@ -518,7 +552,7 @@ export function expectedInMonth(txs, today, month, cat) {
   const sz = seasonFactor(txs, month);
   if (sz.peak) {
     // deze categorie in die maand vorig jaar tegenover haar eigen gemiddelde over dat jaar
-    const ly = spentInMonth(txs, sz.prev, cat), lyAvg = sz.months.reduce((a, m) => a + spentInMonth(txs, m, cat), 0) / sz.months.length;
+    const ly = usualInMonth(txs, sz.prev, cat), lyAvg = sz.months.reduce((a, m) => a + usualInMonth(txs, m, cat), 0) / sz.months.length;
     if (lyAvg > 0 && ly > lyAvg * 1.15 && ly - lyAvg > 2500) return { amount: Math.round(avg * Math.min(3, ly / lyAvg)), avg, peak: true, lastYear: ly };
     return { amount: avg, avg, peak: false };
   }
