@@ -160,3 +160,11 @@ ol.simple{padding-left:20px;line-height:1.6}
 .daycard header .btn.small{padding:6px 12px;min-height:32px}
 .dot.auto{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;vertical-align:1px;background:transparent;border:2px dashed var(--info);box-sizing:border-box}
 .catrow.tap{cursor:pointer}.catrow.tap:active{opacity:.7}
+
+/* zoeken */
+.srch{position:absolute;right:16px;top:14px;z-index:2}
+.filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+.filters .fsel,.filters input[type=date]{width:100%;min-width:0;min-height:38px;padding:6px 28px 6px 12px;border-radius:999px;font-size:14px;text-overflow:ellipsis}
+.filters input[type=date]{padding-right:12px}
+.filters .fsel.on{border-color:var(--acc);color:var(--acc)}
+main{position:relative}

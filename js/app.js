@@ -21,6 +21,7 @@ const parseEuro = s => { s = String(s).replace(/[€\s]/g, '').replace(/[−–]
 
 const S = { details: (() => { try { return !!localStorage.getItem('details'); } catch { return false; } })(), start: 1, settings: null, txs: [], tab: 'week', ws: A.weekStart(today()), sub: null, filter: 'alles', month: '', q: '', me: 0, sync: 'lokaal', range: 12 };
 
+const SEARCH_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>';
 const ICON = {
   cat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4M7 13h4M7 17h7"/></svg>',
   week: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V11M9 20V6M14 20v-8M19 20V9"/></svg>',
@@ -331,7 +332,7 @@ function viewWeek() {
   const lim = S.limit || 60;
   const list = dayCards(all.slice(0, lim), true);
   const prog = (label, date, p) => { const x = A.toDate(date); return `<div class="stat"><span>${label}</span><b class="n" ${balStyle(p.amount)}>${eur(p.amount)}</b><span>verwacht op ${DAYS[(x.getDay() + 6) % 7]} ${fmtShort(date)}</span></div>`; };
-  return `<div class="acct"${bal ? ` style="background:radial-gradient(ellipse 70% 60% at 50% 18%, ${balHsl(bal.amount, .13)}, transparent 70%)"` : ''}>
+  return `<button class="iconbtn srch" data-act="search" aria-label="Zoeken">${SEARCH_SVG}</button><div class="acct"${bal ? ` style="background:radial-gradient(ellipse 70% 60% at 50% 18%, ${balHsl(bal.amount, .13)}, transparent 70%)"` : ''}>
     <div class="muted">Betaalrekening</div>
     <div class="saldo n" ${bal ? `style="color:${balHsl(bal.amount)};text-shadow:0 0 28px ${balHsl(bal.amount, .35)}"` : ''}>${bal ? eur(bal.amount, true) : '–'}</div>
     <div class="small muted upd">${updatedLine(bal)} · <button class="link" data-act="saldo" style="padding:0;min-height:0;font-size:13px">${bal ? 'aanpassen' : 'saldo invullen'}</button></div>
@@ -736,9 +737,74 @@ function viewList() {
   const html = dayCards(txs.slice(0, 400));
   return listHead(months) + `<div class="days"><p class="small muted" style="margin:0 0 10px">${txs.length} ${txs.length === 1 ? 'boeking' : 'boekingen'} · saldo <span class="n">${signed(sum)}</span></p>${html || '<p class="muted">Niets gevonden.</p>'}</div>`;
 }
+// ---------- Zoeken ----------
+// Eén zoekveld: woorden zoeken in naam (ook de originele banknaam), omschrijving en categorie;
+// bedragen: "29,98" precies, ">100", "<20" of "50-100" als bereik.
+const num = x => Math.round(parseFloat(x.replace(',', '.')) * 100);
+function parseQuery(q) {
+  const words = [], amounts = [];
+  for (const w of q.toLowerCase().split(/\s+/).filter(Boolean)) {
+    let m;
+    if ((m = /^([<>])=?€?(\d+(?:[.,]\d{1,2})?)$/.exec(w))) amounts.push(m[1] === '>' ? [num(m[2]), Infinity] : [0, num(m[2])]);
+    else if ((m = /^€?(\d+(?:[.,]\d{1,2})?)-€?(\d+(?:[.,]\d{1,2})?)$/.exec(w))) amounts.push([num(m[1]), num(m[2])]);
+    else if ((m = /^€?(\d+[.,]\d{1,2})$/.exec(w))) amounts.push([num(m[1]), num(m[1])]);
+    else if ((m = /^€?(\d+)$/.exec(w))) amounts.push([num(m[1]), num(m[1]) + 99, w]);
+    else words.push(w);
+  }
+  return { words, amounts };
+}
+function searchPeriod(sq) {
+  const t0 = today(), y = t0.slice(0, 4), m = t0.slice(0, 7);
+  switch (sq.per) {
+    case 'maand': return [m + '-01', t0];
+    case 'vorigemaand': { const pm = A.addMonths(m, -1); return [pm + '-01', A.addDays(m + '-01', -1)]; }
+    case '3mnd': return [A.addDays(t0, -91), t0];
+    case 'jaar': return [y + '-01-01', t0];
+    case 'vorigjaar': return [(y - 1) + '-01-01', (y - 1) + '-12-31'];
+    case 'zelf': return [sq.from || '0000', sq.to || '9999'];
+    default: return ['0000', '9999'];
+  }
+}
+function viewSearch() {
+  const sq = S.sq || (S.sq = { q: '', cat: '', per: '', dir: '', who: '' });
+  const { words, amounts } = parseQuery(sq.q);
+  const [from, to] = searchPeriod(sq);
+  const any = sq.q.trim() || sq.cat || sq.per || sq.dir || sq.who !== '';
+  let res = !any ? [] : visible().filter(t => {
+    if (t.date < from || t.date > to) return false;
+    if (sq.cat && t.category !== sq.cat) return false;
+    if (sq.dir === 'af' && t.amount >= 0) return false;
+    if (sq.dir === 'bij' && t.amount <= 0) return false;
+    if (sq.who !== '' && String(whoOf(t)) !== sq.who) return false;
+    const a = Math.abs(t.amount);
+    for (const [lo, hi, raw] of amounts) if (!(a >= lo && a <= hi) && !(raw && (t.name || '').toLowerCase().includes(raw))) return false;
+    if (words.length) {
+      const hay = [t.name, nice(t.name), t.label, t.notes, t.note, t.post, t.kind, catById(t.category).name].filter(Boolean).join(' ').toLowerCase();
+      if (!words.every(w => hay.includes(w))) return false;
+    }
+    return true;
+  });
+  res.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (a.seq ?? 0) - (b.seq ?? 0));
+  const out = res.filter(t => t.amount < 0).reduce((a, t) => a - t.amount, 0), inn = res.filter(t => t.amount > 0).reduce((a, t) => a + t.amount, 0);
+  const sel = (id, opts, v) => `<select id="${id}" class="fsel ${v !== '' && v != null ? 'on' : ''}">${opts.map(([k, l]) => `<option value="${k}" ${String(k) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  const p = people();
+  return `<div class="top"><div style="display:flex;gap:10px;align-items:center"><button class="iconbtn" data-act="searchBack" aria-label="Terug">‹</button><h1>Zoeken</h1></div></div>
+  <div class="field" style="margin-bottom:10px"><input id="sq" type="search" autocomplete="off" placeholder="Naam, omschrijving of bedrag (29,98 · >100 · 50-100)" value="${esc(sq.q)}"></div>
+  <div class="filters">
+    ${sel('sq_cat', [['', 'Categorie'], ...CATEGORIES.map(c => [c.id, c.name])], sq.cat)}
+    ${sel('sq_per', [['', 'Periode'], ['maand', 'Deze maand'], ['vorigemaand', 'Vorige maand'], ['3mnd', 'Laatste 3 maanden'], ['jaar', 'Dit jaar'], ['vorigjaar', 'Vorig jaar'], ['zelf', 'Zelf kiezen…']], sq.per)}
+    ${sel('sq_dir', [['', 'Af en bij'], ['af', 'Alleen af'], ['bij', 'Alleen bij']], sq.dir)}
+    ${sel('sq_who', [['', 'Wie'], ['0', p[0]], ['1', p[1]], ['samen', 'Samen of automatisch']], sq.who)}
+  </div>
+  ${sq.per === 'zelf' ? `<div class="filters"><input type="date" id="sq_from" value="${esc(sq.from || '')}"><input type="date" id="sq_to" value="${esc(sq.to || '')}"></div>` : ''}
+  ${any ? `<div class="stats three" style="margin:12px 0"><div class="stat"><span>Gevonden</span><b class="n">${res.length}</b><span>${res.length === 1 ? 'boeking' : 'boekingen'}</span></div><div class="stat"><span>Af</span><b class="n">${eur(out)}</b><span>totaal</span></div><div class="stat"><span>Bij</span><b class="n pos">${eur(inn)}</b><span>totaal</span></div></div>
+    ${any && res.length ? '' : ''}<div class="days">${dayCards(res.slice(0, 300)) || '<p class="muted">Niets gevonden.</p>'}${res.length > 300 ? '<p class="small muted">De eerste 300 worden getoond. Maak de zoekopdracht kleiner.</p>' : ''}</div>`
+    : `<div class="card"><p class="muted" style="margin:0">Zoek op een naam ("appie" vindt ook Albert Heijn als je die zo noemt), een woord uit de omschrijving, een categorie of een bedrag. Bedragen: <b>29,98</b> precies, <b>&gt;100</b> meer dan € 100, <b>50-100</b> daartussen. Woorden en filters kun je combineren, bijvoorbeeld "bol &gt;50" bij Vorig jaar.</p></div>`}`;
+}
+
 function listHead(months) {
   const unsure = visible().filter(t => !t.sure && t.source === 'ing').length;
-  return `<div class="top"><h1>Lijst</h1><div class="chips"><select id="month" style="width:auto">${months.map(m => `<option value="${m}" ${m === S.month ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</select></div></div>
+  return `<div class="top"><h1>Lijst</h1><div class="chips"><button class="iconbtn" data-act="search" aria-label="Zoeken">${SEARCH_SVG}</button><select id="month" style="width:auto">${months.map(m => `<option value="${m}" ${m === S.month ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</select></div></div>
   ${intro('Alle boekingen per maand. Tik op een boeking om de categorie of persoon te veranderen.')}
   <div class="field"><input id="q" type="search" placeholder="Zoeken op naam, post of categorie" value="${esc(S.q)}"></div>
   <div class="chips" style="margin-bottom:12px">${[['alles', 'Alles'], ['indelen', `Nog indelen (${unsure})`]].map(([k, l]) => `<button class="chip ${S.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}</button>`).join('')}</div>`;
@@ -1187,7 +1253,7 @@ function render() {
   const onboarding = !S.settings.onboarded;
   document.body.classList.toggle('onboarding', onboarding);
   $('#tabs').innerHTML = TABS.map(([k, l]) => `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}">${ICON[k]}<span>${l}</span></button>`).join('');
-  const v = onboarding ? viewStart() : { week: viewWeek, cat: viewCat, maand: viewMonth, jaar: viewYear, inzicht: viewInsight, lijst: viewList, vooruit: viewForecast, terug: viewHistory, meer: viewMore }[S.tab]();
+  const v = onboarding ? viewStart() : { week: viewWeek, cat: viewCat, maand: viewMonth, jaar: viewYear, inzicht: viewInsight, lijst: viewList, zoek: viewSearch, vooruit: viewForecast, terug: viewHistory, meer: viewMore }[S.tab]();
   $('#main').innerHTML = v;
   drawAll();
   if (S.sub === 'samen') renderSync();
@@ -1199,6 +1265,8 @@ function render() {
     drop.ondragleave = () => drop.classList.remove('hot');
     drop.ondrop = e => { e.preventDefault(); drop.classList.remove('hot'); importFiles([...e.dataTransfer.files]); };
   }
+  const sqi = $('#sq'); if (sqi) sqi.oninput = () => { S.sq.q = sqi.value; const pos = sqi.selectionStart; render(); const n = $('#sq'); n.focus(); n.setSelectionRange(pos, pos); };
+  for (const [id, k] of [['sq_cat', 'cat'], ['sq_per', 'per'], ['sq_dir', 'dir'], ['sq_who', 'who'], ['sq_from', 'from'], ['sq_to', 'to']]) { const el = $('#' + id); if (el) el.onchange = () => { S.sq[k] = el.value; render(); }; }
   const q = $('#q'); if (q) q.oninput = () => { S.q = q.value; const pos = q.selectionStart; render(); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); };
   const m = $('#month'); if (m) m.onchange = () => { S.month = m.value; S.q = ''; render(); };
   const am = $('#aiMonth'); if (am) am.onchange = () => { S.aiMonth = am.value; render(); };
@@ -1237,6 +1305,8 @@ document.addEventListener('click', async e => {
   if (a === 'sub') { S.tab = 'meer'; S.sub = el.dataset.sub || null; S.importResult = ''; window.scrollTo(0, 0); return render(); }
   if (a === 'cardswap') { const cs = [...new Set(S.txs.map(cardOf).filter(Boolean))].sort(); const cur = cs.map(c => whoOf({ notes: 'Pasvolgnr: ' + c })); const map = {}; cs.forEach((c, i) => { map[c] = cur[i] === 0 ? 1 : 0; }); await saveSettings({ cards: map }); toast('Passen omgewisseld'); return render(); }
   if (a === 'catNew') return catEditSheet(null);
+  if (a === 'search') { if (S.tab !== 'zoek') S.prevTab = S.tab; S.tab = 'zoek'; window.scrollTo(0, 0); render(); const i = $('#sq'); if (i) i.focus(); return; }
+  if (a === 'searchBack') { S.tab = S.prevTab || 'week'; window.scrollTo(0, 0); return render(); }
   if (a === 'jointClear') return saveSettings({ jointNames: [] });
   if (a === 'jointAdd') {
     const l = (S.settings.pushLog || [])[Number(el.dataset.i)]; const n = l && skipName(l); if (!n) return;
