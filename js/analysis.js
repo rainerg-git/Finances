@@ -677,6 +677,9 @@ export function cycleItems(txs, today, from, to, plans = []) {
 // Ruim opgezet: ING verandert de tekst weleens. Zoekt bedrag, richting, naam en eventueel saldo.
 const AMT = /([+\-−–]?)\s*€\s*([+\-−–]?)\s*(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|\d+(?:,\d{1,2})?)|([+\-−–]?)(\d{1,3}(?:\.\d{3})*,\d{2})\s*(?:euro|eur)\b/gi;
 const cents = s => Math.round(Number(s.replace(/\./g, '').replace(',', '.')) * 100);
+// Naam als de melding geen tegenpartij noemt (de echte naam komt met het ING-bestand)
+export const GENERIC_OUT = 'Betaling (naam volgt)', GENERIC_IN = 'Bijschrijving (naam volgt)';
+export const isGenericName = n => /^(betaling|bijschrijving) \(naam volgt\)$|^(van|op|naar) (je )?rekening\b|^ing-?melding$|^bedrag (betaald|ontvangen)$/i.test(String(n || '').trim());
 export function parsePush(title = '', text = '') {
   const s = `${title} ${text}`.replace(/\s+/g, ' ').trim();
   const found = [...s.matchAll(AMT)].map(m => ({ i: m.index, end: m.index + m[0].length, sign: (m[1] || m[2] || m[4] || ''), v: cents(m[3] || m[5]) }));
@@ -698,6 +701,12 @@ export function parsePush(title = '', text = '') {
   const m = name ? null : /(?:\bbij|\baan|\bvan|\bnaar|\bdoor)\s+(.+?)(?=\s(?:op|om|met|via|is|zijn|voor)\s|[,;!]|\.(?=\s*(?:$|saldo|je|jouw|nieuw|het|bekijk))|\s[-–]\s|\s€|$)/i.exec(s.slice(0, sIdx >= 0 && sIdx > tx.i ? sIdx : s.length));
   if (m) name = m[1].trim();
   if (!name) { const rest = /^\s*([A-Za-zÀ-ÿ][^.,;!€]{1,50})/.exec(s.slice(tx.end)); if (rest && !/^(is|zijn|op|om|af|bij)\b/i.test(rest[1])) name = rest[1].trim(); }
+  // "-24,08 EUR van rekening *918." zonder winkelnaam: de naam komt later met het ING-bestand
+  if (/^((van|op|naar)\s+)?(je\s+|jouw\s+|uw\s+)?(betaal)?rekening\b/i.test(name)) name = '';
+  if (!name) {
+    const left = String(text).replace(AMT, ' ').replace(/\b(van|op|naar)\s+(je\s+)?rekening\s*[*•·.…xX]*\s*\d{0,4}/gi, ' ').replace(/[.…\s]+/g, ' ').trim();
+    if (!left || /^(eur|euro)?$/i.test(left)) return { amount, name: amount > 0 ? GENERIC_IN : GENERIC_OUT, balance, unknown: true };
+  }
   if (!name || /^(je|jouw|uw|rekening|betaalrekening)\b/i.test(name)) {
     // geen "bij/aan/van": neem de meldingstekst zonder bedragen en standaardwoorden
     const clean = String(text).replace(AMT, ' ').replace(/\b(je hebt|er is|er zijn|is|zijn|betaald|afgeschreven|bijgeschreven|ontvangen|met je (pas|telefoon|kaart)|via|op je rekening|van je rekening|bedrag|euro)\b/gi, ' ').replace(/[-–:|]+/g, ' ').replace(/\s+/g, ' ').trim();

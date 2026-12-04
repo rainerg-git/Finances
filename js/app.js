@@ -54,11 +54,12 @@ async function load() {
 async function fixPushNames() {
   const upd = [];
   for (const t of S.txs) {
-    if (t.source !== 'melding' || t.deleted || t.nameFixed === 2 || t.transferIn || !t.notes) continue;
+    if (t.source !== 'melding' || t.deleted || t.nameFixed === 3 || t.transferIn || !t.notes) continue;
     // melding van een andere rekening (van vóór het filter): weghalen
-    if (!A.pushFromAccount(t.notes, S.settings.pushAccount)) { upd.push({ ...t, deleted: true, nameFixed: 2 }); continue; }
+    if (!A.pushFromAccount(t.notes, S.settings.pushAccount)) { upd.push({ ...t, deleted: true, nameFixed: 3 }); continue; }
     const p = A.parsePush('', t.notes);
-    if (p && p.name && p.name !== t.name && p.name !== 'ING-melding') upd.push({ ...t, name: p.name, ...categorize({ ...t, name: p.name }, S.settings.rules), nameFixed: 2 });
+    if (p && p.name && p.name !== t.name && p.name !== 'ING-melding') upd.push({ ...t, name: p.name, ...(t.manualCat ? {} : categorize({ ...t, name: p.name }, S.settings.rules)), nameFixed: 3 });
+    else if (t.nameFixed !== 3) upd.push({ ...t, nameFixed: 3 });
   }
   if (upd.length) { await store.put(upd); S.txs = (await store.all()).txs; }
 }
@@ -112,7 +113,7 @@ async function addPush(t, m, when, itemId = null) {
   // dezelfde overboeking kan twee meldingen geven: "betaald" van de andere rekening en "ontvangen" op deze
   const dup = S.txs.some(x => x.id === id || (near(x) && (x.notes === m || x.transferIn || transfer)));
   if (dup) return null;
-  const doc = { id, source: 'melding', date, time, at, name: p.name, notes: m, amount: p.amount, balance: p.balance, kind: 'Pushmelding', nameFixed: 2, ...(transfer ? { transferIn: true, category: 'intern' } : {}) };
+  const doc = { id, source: 'melding', date, time, at, name: p.name, notes: m, amount: p.amount, balance: p.balance, kind: 'Pushmelding', nameFixed: 3, ...(transfer ? { transferIn: true, category: 'intern' } : {}) };
   const docs = p.onlyBalance ? [] : [transfer ? doc : { ...doc, ...categorize(doc, S.settings.rules) }];
   const patch = { pushLog: log };
   if (p.onlyBalance) patch.balanceOverride = { amount: p.balance, date, at };
@@ -123,7 +124,7 @@ async function addPush(t, m, when, itemId = null) {
 
 // zelf gekozen nette namen: één keer hernoemen geldt voor alle boekingen met dezelfde naam
 const nameKey = raw => payeeKey(raw) || String(raw || '').toLowerCase().trim();
-const nice = raw => (S.settings.aliases || {})[nameKey(raw)] || raw;
+const nice = raw => A.isGenericName(raw) ? raw : (S.settings.aliases || {})[nameKey(raw)] || raw;
 const SP = () => ({ ...S.settings, plans: S.plans || [], overrides: S.ovr || [] });
 const ovrOf = (ws, cat) => (S.ovr || []).find(o => o.week === ws && o.category === cat);
 const visible = () => A.effective(S.txs).filter(t => t.source !== 'manual');
@@ -1030,7 +1031,7 @@ function editSheet(id) {
   ${t.notes ? `<details style="margin-bottom:12px"><summary class="small muted">Mededelingen van de bank</summary><p class="small muted" style="overflow-wrap:anywhere">${esc(t.notes)}</p></details>` : ''}
   <form id="editF">
     <div class="field"><label for="x_name">Naam</label><input id="x_name" value="${esc(t.label || nice(t.name))}" placeholder="${esc(t.name)}"></div>
-    <label class="small" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px"><input type="checkbox" id="x_alias" style="width:auto" checked> Altijd zo noemen, ook eerdere en nieuwe boekingen van “${esc(nameKey(t.name))}”</label>
+    ${A.isGenericName(t.name) ? '<p class="small muted" style="margin:-4px 0 12px">De ING-melding noemde geen winkel. Een naam hier geldt alleen voor deze boeking; de echte naam komt met het ING-bestand.</p>' : `<label class="small" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px"><input type="checkbox" id="x_alias" style="width:auto" checked> Altijd zo noemen, ook eerdere en nieuwe boekingen van “${esc(nameKey(t.name))}”</label>`}
     <div class="field"><label for="x_cat">Categorie</label><select id="x_cat">${CATEGORIES.map(c => `<option value="${c.id}" ${c.id === t.category ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new">+ Nieuwe categorie…</option></select></div>
     ${t.source === 'ing' ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px"><input type="checkbox" id="x_rule" style="width:auto" checked> Alles van “${esc(payeeKey(t.name) || t.name)}” zo indelen</label>` : ''}
     ${t.source === 'ing' && t.notes ? `<div class="field" style="margin-top:-6px"><label for="x_text" class="small">Alleen als de omschrijving dit woord bevat (mag leeg)</label><input id="x_text" placeholder="bijvoorbeeld creditcard" value="${esc(S.settings.rules?.find(r => r.text && r.match === (payeeKey(t.name) || t.name.toLowerCase()) && r.category === t.category && (t.notes || '').toLowerCase().includes(r.text))?.text || '')}"></div>` : ''}
@@ -1059,7 +1060,7 @@ function editSheet(id) {
     const nm = $('#x_name').value.trim(), cur = t.label || nice(t.name);
     let aliasChanged = false;
     if (nm !== cur) {
-      if ($('#x_alias').checked) {
+      if ($('#x_alias')?.checked) {
         const aliases = { ...(S.settings.aliases || {}) }, k = nameKey(t.name);
         if (!nm || nm === t.name) delete aliases[k]; else aliases[k] = nm;
         S.settings = { ...S.settings, aliases }; aliasChanged = true; upd[0].label = '';

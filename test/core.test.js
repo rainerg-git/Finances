@@ -189,3 +189,14 @@ test('storting en opname voor de aannemer: als paar herkend, en doorgeboekt telt
   assert.equal(A.seasonFactor(marked, next).factor?.toFixed(3), A.seasonFactor(t, next).factor?.toFixed(3));
   assert.equal(A.incidental(marked, today).perMonth, A.incidental(t, today).perMonth);
 });
+
+test('melding zonder winkelnaam krijgt een neutrale naam, die je niet als vaste naam kunt onthouden', () => {
+  const p = A.parsePush('Bedrag betaald', '-24,08 EUR van rekening *918.');
+  assert.equal(p.amount, -2408);
+  assert.equal(p.name, A.GENERIC_OUT);
+  assert.ok(A.isGenericName(p.name));
+  assert.ok(A.isGenericName('van rekening *918.'));
+  assert.equal(A.isGenericName('Albert Heijn'), false);
+  assert.equal(A.parsePush('Bedrag betaald', '-24,08 EUR van rekening *918. Naar: Albert Heijn 1234').name, 'Albert Heijn 1234');
+  assert.equal(A.parsePush('Bedrag ontvangen', '+150,00 EUR op rekening *918.').name, A.GENERIC_IN);
+});
