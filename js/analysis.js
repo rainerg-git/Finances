@@ -39,8 +39,25 @@ function effective0(txs) {
   });
 }
 
+// Paren: grote bijschrijving en binnen 14 dagen een afschrijving van ongeveer hetzelfde bedrag (laatste 2 jaar)
+export function passPairs(txs, today) {
+  return cached(txs, 'pairs' + today, () => {
+    const from = addDays(today, -730);
+    const bank = effective(txs).filter(t => t.source === 'ing' && !t.passThrough && !t.oneOff && t.date >= from && !t.roundup);
+    const recKeys = new Set(recurring(txs, today).monthly.map(r => r.key));
+    const used = new Set(), out = [];
+    const ins = bank.filter(t => t.amount >= 25000 && !recKeys.has('+' + payeeKey(t.name))).sort((a, b) => b.amount - a.amount);
+    for (const i of ins) {
+      const o = bank.filter(t => t.amount < 0 && !used.has(t.id) && !recKeys.has('-' + payeeKey(t.name)) && daysBetween(i.date, t.date) >= 0 && daysBetween(i.date, t.date) <= 14 && Math.abs(-t.amount - i.amount) <= i.amount * 0.1 && catById(t.category).type !== 'sparen')
+        .sort((a, b) => Math.abs(-a.amount - i.amount) - Math.abs(-b.amount - i.amount))[0];
+      if (o) { used.add(o.id); out.push({ in: i, out: o }); }
+    }
+    return out.sort((a, b) => a.in.date < b.in.date ? 1 : -1);
+  });
+}
+
 // Voor gemiddelden en voorspellingen: zonder boekingen die als eenmalig zijn gemarkeerd
-export const modelTxs = txs => cached(txs, 'model', () => effective(txs).filter(t => !t.oneOff));
+export const modelTxs = txs => cached(txs, 'model', () => effective(txs).filter(t => !t.oneOff && !t.passThrough));
 
 // Dagelijkse, beïnvloedbare uitgaven: geen vaste lasten, sparen of eigen overboekingen
 export const isDaily = t => t.amount < 0 && ['variabel', 'genieten', 'onvoorzien'].includes(typeOf(t)) && t.category !== 'reizen';
@@ -373,10 +390,16 @@ export function alerts(txs, settings, today) {
     const s = goalStatus(g, today);
     if (!s.onTrack && s.left > 0) out.push({ id: 'doel_' + g.id, level: 'info', title: `Spaardoel ${g.name} loopt achter`, text: `Nog ${eur(s.left)} nodig, dat is ${eur(s.perMonth)} per maand.` });
   }
+  // geld dat alleen langs de rekening ging (storting en daarna opname of betaling): voorstellen om niet mee te tellen
+  for (const pr of passPairs(txs, today).slice(0, 3)) {
+    out.push({ id: 'paar_' + pr.in.id + pr.out.id, level: 'info', title: 'Hoort dit bij elkaar?',
+      text: `${eur2(pr.in.amount)} binnen op ${pr.in.date.split('-').reverse().join('-')} (${pr.in.name.slice(0, 30)}) en ${eur2(pr.out.amount)} eraf op ${pr.out.date.split('-').reverse().join('-')} (${pr.out.name.slice(0, 30)}). Als dit geld alleen langs de rekening ging, telt het beter niet mee in de voorspelling.`,
+      pair: [pr.in.id, pr.out.id] });
+  }
   // eenmalige uitgaven lopen op: laatste 3 maanden tegenover het gemiddelde van het jaar
   {
     const ref = refDate(txs, today), from3 = addDays(ref, -91), from12 = addDays(ref, -365);
-    const one = effective(txs).filter(t => t.oneOff && t.amount < 0 && t.source === 'ing');
+    const one = effective(txs).filter(t => t.oneOff && !t.passThrough && t.amount < 0 && t.source === 'ing');
     const sum = (a, b) => one.filter(t => t.date >= a && t.date < b).reduce((x, t) => x - t.amount, 0);
     const recent = sum(from3, ref) / 3, base = sum(from12, ref) / 12;
     const planned = settings.incidentalMonthly;
@@ -527,7 +550,7 @@ export function incidental(txs, today, settings = {}) {
     const bank = effective(txs).filter(t => t.source === 'ing');
     const first = bank.map(t => t.date).sort()[0] || ref;
     const days = Math.max(90, daysBetween(first > from ? first : from, ref));
-    const list = bank.filter(t => t.oneOff && t.amount < 0 && t.date >= from && t.date < ref);
+    const list = bank.filter(t => t.oneOff && !t.passThrough && t.amount < 0 && t.date >= from && t.date < ref);
     const sum = list.reduce((a, t) => a - t.amount, 0);
     // lopen ze de laatste drie maanden op, dan telt dat voor de helft mee
     const from3 = addDays(ref, -91), recent = list.filter(t => t.date >= from3).reduce((a, t) => a - t.amount, 0) / Math.min(91, days);
@@ -573,7 +596,7 @@ function seasonFactor0(txs, month) {
     .filter(m => have.has(m) && (m > first.slice(0, 7) || first.slice(8) === '01'))
     .sort((a, b) => Math.abs(monthDiff(a, prev)) - Math.abs(monthDiff(b, prev))).slice(0, 12);
   if (!have.has(prev) || months.length < 9) return { known: false, peak: false, prev, months };
-  const tot = m => bank.filter(t => isDaily(t) && !t.oneOff && t.date.slice(0, 7) === m).reduce((a, t) => a - t.amount, 0);
+  const tot = m => bank.filter(t => isDaily(t) && !t.oneOff && !t.passThrough && t.date.slice(0, 7) === m).reduce((a, t) => a - t.amount, 0);
   const mean = months.reduce((a, m) => a + tot(m), 0) / months.length;
   const ly = tot(prev);
   return { known: true, peak: mean > 0 && ly > mean * 1.15 && ly - mean > 15000, factor: mean ? ly / mean : 1, prev, months };

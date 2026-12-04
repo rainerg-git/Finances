@@ -269,12 +269,12 @@ function fixSheet(key, date, auto, name) {
 
 function txRow(t) {
   const c = catById(t.category);
-  const meta = [t.post ? '<span class="dot"></span>' + esc(t.post) : esc(c.name), whoLabel(t.who) && esc(whoLabel(t.who)), t.bookDate && t.date !== t.bookDate ? 'betaald ' + fmtShort(t.date) : '', t.source === 'manual' ? (t.cash ? 'contant' : 'zelf ingevoerd') : t.source === 'melding' ? 'via pushmelding' : '', t.oneOff ? 'eenmalig' : '', !t.sure && t.source === 'ing' ? '<span class="acc">nog indelen</span>' : ''].filter(Boolean).join(' · ');
+  const meta = [t.post ? '<span class="dot"></span>' + esc(t.post) : esc(c.name), whoLabel(t.who) && esc(whoLabel(t.who)), t.bookDate && t.date !== t.bookDate ? 'betaald ' + fmtShort(t.date) : '', t.source === 'manual' ? (t.cash ? 'contant' : 'zelf ingevoerd') : t.source === 'melding' ? 'via pushmelding' : '', t.passThrough ? 'doorgeboekt' : t.oneOff ? 'eenmalig' : '', !t.sure && t.source === 'ing' ? '<span class="acc">nog indelen</span>' : ''].filter(Boolean).join(' · ');
   return `<button class="row" data-act="edit" data-id="${esc(t.id)}"><span class="l"><span class="t">${esc(t.label || nice(t.name) || c.name)}</span><em>${meta}</em></span><span class="n ${t.amount > 0 ? 'pos' : ''}">${signed(t.amount)}</span></button>`;
 }
 
 function alertHtml(a) {
-  return `<div class="alert ${a.level}"><div class="ic">${a.level === 'let' ? '!' : 'i'}</div><div class="l"><b>${esc(a.title)}</b><p>${esc(a.text)}</p><div class="acts">${a.action ? `<button class="btn small" data-act="tip" data-tip="${esc(a.action.tip)}">${esc(a.action.label)}</button>` : ''}${a.category && A.TIPS[a.category] ? `<button class="btn small ghost" data-act="tip" data-tip="${esc(a.category)}">Bespaartips</button>` : ''}<button class="btn small ghost" data-act="dismiss" data-id="${esc(a.id)}">Gezien</button></div></div></div>`;
+  return `<div class="alert ${a.level}"><div class="ic">${a.level === 'let' ? '!' : 'i'}</div><div class="l"><b>${esc(a.title)}</b><p>${esc(a.text)}</p><div class="acts">${a.action ? `<button class="btn small" data-act="tip" data-tip="${esc(a.action.tip)}">${esc(a.action.label)}</button>` : ''}${a.category && A.TIPS[a.category] ? `<button class="btn small ghost" data-act="tip" data-tip="${esc(a.category)}">Bespaartips</button>` : ''}${a.pair ? `<button class="btn small" data-act="pairMark" data-ids="${esc(a.pair.join(','))}" data-id="${esc(a.id)}">Ja, niet meetellen</button>` : ''}<button class="btn small ghost" data-act="dismiss" data-id="${esc(a.id)}">Gezien</button></div></div></div>`;
 }
 
 function potsHtml(ws) {
@@ -1029,7 +1029,10 @@ function editSheet(id) {
     ${t.source === 'ing' && t.notes ? `<div class="field" style="margin-top:-6px"><label for="x_text" class="small">Alleen als de omschrijving dit woord bevat (mag leeg)</label><input id="x_text" placeholder="bijvoorbeeld creditcard" value="${esc(S.settings.rules?.find(r => r.text && r.match === (payeeKey(t.name) || t.name.toLowerCase()) && r.category === t.category && (t.notes || '').toLowerCase().includes(r.text))?.text || '')}"></div>` : ''}
     <div class="field" id="x_newbox" hidden><label for="x_newcat">Naam nieuwe categorie</label><input id="x_newcat" placeholder="bijvoorbeeld Huisdieren"></div>
     <div class="field"><label for="x_who">Wie</label><select id="x_who"><option value="">onbekend</option>${[0, 1, 'samen'].map(w => `<option value="${w}" ${String(w) === String(t.who) ? 'selected' : ''}>${esc(whoLabel(w))}</option>`).join('')}</select></div>
-    <label class="small" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px"><input type="checkbox" id="x_once" style="width:auto" ${t.oneOff ? 'checked' : ''}> Eenmalig: niet meetellen in gemiddelden en voorspellingen</label>
+    <div class="field"><label for="x_count">Meetellen in voorspellingen</label><select id="x_count">
+      <option value="">Normaal</option>
+      <option value="once" ${t.oneOff && !t.passThrough ? 'selected' : ''}>Eenmalig: niet in gemiddelden, wel gespreid in de verwachting</option>
+      <option value="pass" ${t.passThrough ? 'selected' : ''}>Doorgeboekt: telt nergens mee in voorspellingen</option></select></div>
     <div class="field"><label for="x_note">Notitie</label><input id="x_note" value="${esc(t.note || '')}"></div>
     <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn">Opslaan</button>${t.source === 'manual' ? '<button type="button" class="btn danger" data-act="delTx">Verwijderen</button>' : ''}</div>
   </form>`);
@@ -1044,7 +1047,7 @@ function editSheet(id) {
       S.settings = { ...S.settings, customCats: [...(S.settings.customCats || []), { id: cat, name: nm, type: t.amount > 0 ? 'inkomen' : 'variabel' }] };
       applyCategories(S.settings);
     }
-    const upd = [{ ...t, category: cat, who, note: $('#x_note').value.trim(), sure: true, oneOff: $('#x_once').checked }];
+    const upd = [{ ...t, category: cat, who, note: $('#x_note').value.trim(), sure: true, oneOff: $('#x_count').value === 'once', passThrough: $('#x_count').value === 'pass' }];
     // naam: als afspraak voor iedereen met dezelfde naam (gedeeld via de instellingen), of alleen deze boeking
     const nm = $('#x_name').value.trim(), cur = t.label || nice(t.name);
     let aliasChanged = false;
@@ -1306,6 +1309,11 @@ document.addEventListener('click', async e => {
   if (a === 'sub') { S.tab = 'meer'; S.sub = el.dataset.sub || null; S.importResult = ''; window.scrollTo(0, 0); return render(); }
   if (a === 'cardswap') { const cs = [...new Set(S.txs.map(cardOf).filter(Boolean))].sort(); const cur = cs.map(c => whoOf({ notes: 'Pasvolgnr: ' + c })); const map = {}; cs.forEach((c, i) => { map[c] = cur[i] === 0 ? 1 : 0; }); await saveSettings({ cards: map }); toast('Passen omgewisseld'); return render(); }
   if (a === 'catNew') return catEditSheet(null);
+  if (a === 'pairMark') {
+    const ids = el.dataset.ids.split(',');
+    const upd = S.txs.filter(t => ids.includes(t.id)).map(t => ({ ...t, passThrough: true, oneOff: false }));
+    await store.put(upd); toast('Telt niet meer mee in de voorspelling'); return;
+  }
   if (a === 'search') { S.scroll[S.tab + (S.sub || '')] = window.scrollY; if (S.tab !== 'zoek') S.prevTab = S.tab; S.tab = 'zoek'; window.scrollTo(0, 0); render(); const i = $('#sq'); if (i) i.focus(); return; }
   if (a === 'searchBack') { S.tab = S.prevTab || 'week'; render(); const y = S.scroll[S.tab + (S.sub || '')] || 0; requestAnimationFrame(() => window.scrollTo(0, y)); return; }
   if (a === 'jointClear') return saveSettings({ jointNames: [] });

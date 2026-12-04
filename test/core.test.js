@@ -173,3 +173,19 @@ test('overboeking van de andere eigen rekening wordt herkend', () => {
   assert.ok(q.name.toLowerCase().includes('mw x voorbeeld'));
   assert.equal(A.pushAccounts(m)[0], '860');
 });
+
+test('storting en opname voor de aannemer: als paar herkend, en doorgeboekt telt niet mee', () => {
+  const t = load();
+  const today = A.addDays(t.map(x => x.date).sort().at(-1), 1);
+  const d = A.addDays(today, -200);
+  const pin = { id: 'ing_test_in', source: 'ing', date: d, name: 'Hr Voorbeeld', amount: 200000, category: 'inkomen', notes: '' };
+  const pout = { id: 'ing_test_out', source: 'ing', date: A.addDays(d, 3), name: 'Geldmaat Plaats', amount: -200000, category: 'contant', notes: '', kind: 'Geldautomaat' };
+  const withPair = [...t, pin, pout];
+  const pr = A.passPairs(withPair, today);
+  assert.ok(pr.some(p => p.in.id === 'ing_test_in' && p.out.id === 'ing_test_out'));
+  const marked = [...t, { ...pin, passThrough: true }, { ...pout, passThrough: true }];
+  assert.equal(A.passPairs(marked, today).some(p => p.in.id === 'ing_test_in'), false);
+  const m = d.slice(0, 7), next = (Number(m.slice(0, 4)) + 1) + m.slice(4);
+  assert.equal(A.seasonFactor(marked, next).factor?.toFixed(3), A.seasonFactor(t, next).factor?.toFixed(3));
+  assert.equal(A.incidental(marked, today).perMonth, A.incidental(t, today).perMonth);
+});
