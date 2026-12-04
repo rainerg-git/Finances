@@ -1002,8 +1002,8 @@ Vraag: waar zouden wij op kunnen besparen zonder dat het leven minder leuk wordt
 }
 
 // ---------- vellen (invoer en bewerken) ----------
-function openSheet(html) { $('#sheet').innerHTML = `<div class="sheet" data-act="closeBg"><div role="dialog" aria-modal="true">${html}</div></div>`; const f = $('#sheet input:not([type=hidden]):not([hidden])'); if (f && !matchMedia('(pointer:coarse)').matches) f.focus(); }
-function closeSheet() { if (!$('#sheet').innerHTML) return; $('#sheet').innerHTML = ''; render(); if (S.reopen) { const f = S.reopen; S.reopen = null; f(); } }
+function openSheet(html) { if (!$('#sheet').innerHTML) S.sheetY = window.scrollY; $('#sheet').innerHTML = `<div class="sheet" data-act="closeBg"><div role="dialog" aria-modal="true">${html}</div></div>`; const f = $('#sheet input:not([type=hidden]):not([hidden])'); if (f && !matchMedia('(pointer:coarse)').matches) f.focus(); }
+function closeSheet() { if (!$('#sheet').innerHTML) return; const y = S.sheetY ?? window.scrollY; S.sheetY = null; $('#sheet').innerHTML = ''; if (!(history.state && history.state.fin)) guard(); render(); window.scrollTo(0, y); requestAnimationFrame(() => window.scrollTo(0, y)); if (S.reopen) { const f = S.reopen; S.reopen = null; f(); } }
 
 function recentCats() {
   const n = {}; for (const t of S.txs.filter(t => t.source === 'manual').slice(-60)) n[t.category] = (n[t.category] || 0) + 1;
@@ -1301,12 +1301,13 @@ document.addEventListener('click', async e => {
   if (a === 'tab') { if (el.dataset.tab === 'cat' && S.tab !== 'cat') S.ws = A.weekStart(today()); if (el.dataset.tab === 'maand' && S.tab !== 'maand') S.mo = today().slice(0, 7); if (el.dataset.tab === 'jaar' && S.tab !== 'jaar') S.yr = Number(today().slice(0, 4)); S.tab = el.dataset.tab; S.sub = null; window.scrollTo(0, 0); return render(); }
   if (a === 'sub' && el.dataset.sub === 'demoweg') { const n = await removeDemo(); toast(`${n} voorbeeldboekingen verwijderd`); return render(); }
   if (a === 'sub' && (el.dataset.sub === 'vooruit' || el.dataset.sub === 'terug')) { S.tab = el.dataset.sub; S.sub = null; window.scrollTo(0, 0); return render(); }
+  if (a === 'sub') S.scroll[S.tab + (S.sub || '')] = window.scrollY;
   if (a === 'sub' && el.dataset.sub === 'lijst') { S.tab = 'lijst'; S.sub = null; window.scrollTo(0, 0); return render(); }
   if (a === 'sub') { S.tab = 'meer'; S.sub = el.dataset.sub || null; S.importResult = ''; window.scrollTo(0, 0); return render(); }
   if (a === 'cardswap') { const cs = [...new Set(S.txs.map(cardOf).filter(Boolean))].sort(); const cur = cs.map(c => whoOf({ notes: 'Pasvolgnr: ' + c })); const map = {}; cs.forEach((c, i) => { map[c] = cur[i] === 0 ? 1 : 0; }); await saveSettings({ cards: map }); toast('Passen omgewisseld'); return render(); }
   if (a === 'catNew') return catEditSheet(null);
-  if (a === 'search') { if (S.tab !== 'zoek') S.prevTab = S.tab; S.tab = 'zoek'; window.scrollTo(0, 0); render(); const i = $('#sq'); if (i) i.focus(); return; }
-  if (a === 'searchBack') { S.tab = S.prevTab || 'week'; window.scrollTo(0, 0); return render(); }
+  if (a === 'search') { S.scroll[S.tab + (S.sub || '')] = window.scrollY; if (S.tab !== 'zoek') S.prevTab = S.tab; S.tab = 'zoek'; window.scrollTo(0, 0); render(); const i = $('#sq'); if (i) i.focus(); return; }
+  if (a === 'searchBack') { S.tab = S.prevTab || 'week'; render(); const y = S.scroll[S.tab + (S.sub || '')] || 0; requestAnimationFrame(() => window.scrollTo(0, y)); return; }
   if (a === 'jointClear') return saveSettings({ jointNames: [] });
   if (a === 'jointAdd') {
     const l = (S.settings.pushLog || [])[Number(el.dataset.i)]; const n = l && skipName(l); if (!n) return;
@@ -1412,5 +1413,38 @@ store.onChange(() => { if (pending) return; pending = true; requestAnimationFram
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+
+// ---------- terug-knop/gebaar van Android ----------
+// De app houdt altijd één extra stap in de geschiedenis. Terug sluit eerst een venster,
+// gaat dan terug naar het vorige scherm (zoekopdracht en plek in de lijst blijven bewaard),
+// en vraagt op het hoofdscherm of je de app wilt afsluiten.
+S.scroll = {};
+function guard() { history.pushState({ fin: 1 }, ''); }
+function backTarget() {
+  if (S.tab === 'zoek') return { tab: S.prevTab || 'week' };
+  if (S.tab === 'meer' && S.sub) return { tab: 'meer', sub: null };
+  if (['lijst', 'vooruit', 'terug'].includes(S.tab)) return { tab: 'meer', sub: null };
+  if (S.tab !== 'week') return { tab: 'week' };
+  return null;
+}
+function exitSheet() {
+  openSheet(`<div class="hd"><h2 style="margin:0">App afsluiten?</h2><button class="iconbtn" data-act="close" aria-label="Sluiten">×</button></div>
+  <p class="muted" style="margin-top:0">Wil je Finances afsluiten?</p>
+  <div style="display:flex;gap:10px"><button class="btn" id="exitYes">Afsluiten</button><button class="btn ghost" data-act="close">Blijven</button></div>`);
+  // nog een keer terug sluit de app (er staat nu geen extra stap meer in de geschiedenis)
+  $('#exitYes').onclick = () => { try { window.close(); } catch {} setTimeout(() => toast('Veeg of druk nog één keer terug om af te sluiten'), 200); };
+}
+window.addEventListener('popstate', () => {
+  if ($('#sheet').innerHTML) { guard(); return closeSheet(); }
+  const t = backTarget();
+  if (!t) return exitSheet();
+  guard();
+  S.scroll[S.tab + (S.sub || '')] = window.scrollY;
+  S.tab = t.tab; if ('sub' in t) S.sub = t.sub;
+  render();
+  const y = S.scroll[S.tab + (S.sub || '')] || 0;
+  requestAnimationFrame(() => window.scrollTo(0, y));
+});
+guard();
 
 load().then(startSync);
