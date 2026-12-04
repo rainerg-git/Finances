@@ -168,3 +168,11 @@ ol.simple{padding-left:20px;line-height:1.6}
 .filters input[type=date]{padding-right:12px}
 .filters .fsel.on{border-color:var(--acc);color:var(--acc)}
 main{position:relative}
+
+/* dagen als gekleurde balk */
+.daycard.dayb{padding:0;overflow:hidden;margin-bottom:16px}
+.dayb .dk{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;border-bottom:0;background:linear-gradient(90deg,color-mix(in srgb,var(--acc) 26%,var(--card2)),var(--card2))}
+.dayb .dk b{display:block;font-size:17px;font-weight:700}
+.dayb .dk small{display:block;font-size:12px;color:var(--acc);font-weight:700;text-transform:uppercase;letter-spacing:.06em;line-height:1.2}
+.dayb .dk .pill{font-weight:700;font-size:14px;background:rgba(0,0,0,.25);padding:4px 10px;border-radius:999px}
+.dayb .list{padding:0 14px}

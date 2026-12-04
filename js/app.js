@@ -311,7 +311,14 @@ function updatedLine(bal) {
 function dayCards(txs, byBook = false) {
   const days = [];
   for (const t of txs) { const d = byBook ? t.bookDate || t.date : t.date; if (!days.length || days[days.length - 1].date !== d) days.push({ date: d, list: [] }); days[days.length - 1].list.push(t); }
-  return days.map(d => { const sum = d.list.reduce((a, t) => a + t.amount, 0); return `<section class="daycard"><header><span>${fmtDay(d.date)}</span><span class="n ${sum > 0 ? 'pos' : 'muted'}">${signed(sum)}</span></header><div class="list">${d.list.map(txRow).join('')}</div></section>`; }).join('');
+  const t0 = today(), y1 = A.addDays(t0, -1);
+  return days.map(d => {
+    const sum = d.list.reduce((a, t) => a + t.amount, 0), x = A.toDate(d.date);
+    const rel = d.date === t0 ? 'Vandaag' : d.date === y1 ? 'Gisteren' : '';
+    const wd = DAYS_LONG[(x.getDay() + 6) % 7];
+    const full = `${wd[0].toUpperCase() + wd.slice(1)} ${x.getDate()} ${MONTHS_LONG[x.getMonth()]}${x.getFullYear() !== Number(t0.slice(0, 4)) ? ' ' + x.getFullYear() : ''}`;
+    return `<section class="daycard dayb"><header class="dk"><span>${rel ? `<small>${rel}</small>` : ''}<b>${full}</b></span><span class="n pill ${sum > 0 ? 'pos' : ''}">${signed(sum)}</span></header><div class="list">${d.list.map(txRow).join('')}</div></section>`;
+  }).join('');
 }
 
 function viewWeek() {
