@@ -28,16 +28,22 @@ export const CATEGORIES = [
 // Standaardlijst; eigen categorieën en andere namen komen uit de gedeelde instellingen
 const BUILTIN = CATEGORIES.map(c => ({ ...c }));
 export const CAT_TYPES = [['variabel', 'Dagelijkse uitgaven'], ['genieten', 'Genieten'], ['vast', 'Vaste lasten'], ['inkomen', 'Inkomsten'], ['sparen', 'Sparen']];
+// Verwijderde categorieën: { oudeId: nieuweId }. Boekingen en regels gaan naar de nieuwe.
+export const MOVED = {};
+export const KEEP_CATS = ['overig', 'inkomen', 'intern'];
+export const resolveCat = id => { for (let i = 0; i < 10 && MOVED[id] && MOVED[id] !== id; i++) id = MOVED[id]; return id; };
 export function applyCategories(settings = {}) {
   const names = settings.catNames || {};
-  const list = BUILTIN.map(c => ({ ...c, name: names[c.id] || c.name }));
-  const custom = (settings.customCats || []).filter(c => !c.deleted && c.id && c.name).map(c => ({ id: c.id, name: c.name, type: c.type || 'variabel', custom: true }));
+  for (const k of Object.keys(MOVED)) delete MOVED[k];
+  for (const [k, v] of Object.entries(settings.catMoved || {})) if (!KEEP_CATS.includes(k)) MOVED[k] = v;
+  const list = BUILTIN.filter(c => !MOVED[c.id]).map(c => ({ ...c, name: names[c.id] || c.name }));
+  const custom = (settings.customCats || []).filter(c => !c.deleted && !MOVED[c.id] && c.id && c.name).map(c => ({ id: c.id, name: c.name, type: c.type || 'variabel', custom: true }));
   list.splice(list.findIndex(c => c.id === 'overig'), 0, ...custom);
   CATEGORIES.length = 0; CATEGORIES.push(...list);
 }
 export const builtinName = id => BUILTIN.find(c => c.id === id)?.name;
 
-export const catById = id => CATEGORIES.find(c => c.id === id) || CATEGORIES.find(c => c.id === 'overig');
+export const catById = id => CATEGORIES.find(c => c.id === resolveCat(id)) || CATEGORIES.find(c => c.id === 'overig');
 
 // Standaardregels: [categorie, patroon op naam + mededelingen]
 const DEFAULT_RULES = [
@@ -77,17 +83,17 @@ export function ruleFor(t, userRules = []) {
 export function categorize(t, userRules = []) {
   const name = (t.name || '').toLowerCase();
   const r = ruleFor(t, userRules);
-  if (r) return { category: r.category, sure: true };
-  if (t.roundup) return { category: 'sparen', sure: true };
-  if (t.kind === 'Geldautomaat') return { category: 'contant', sure: true };
+  if (r) return { category: resolveCat(r.category), sure: true };
+  if (t.roundup) return { category: resolveCat('sparen'), sure: true };
+  if (t.kind === 'Geldautomaat') return { category: resolveCat('contant'), sure: true };
   const txt = textOf(t);
   for (const [cat, re] of DEFAULT_RULES) {
     if (re.test(txt)) {
-      const c = catById(cat);
+      const c = BUILTIN.find(x => x.id === cat);
       // inkomen-regels alleen voor bijschrijvingen, uitgavenregels alleen voor afschrijvingen
       if (c.type === 'inkomen' && t.amount < 0) continue;
       if (c.type !== 'inkomen' && c.type !== 'sparen' && t.amount > 0) continue;
-      return { category: cat, sure: true };
+      return { category: resolveCat(cat), sure: true };
     }
   }
   if (t.amount > 0) return { category: 'inkomen', sure: false };

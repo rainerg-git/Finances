@@ -1,7 +1,7 @@
 // Finances: de app zelf (schermen en bediening)
 import * as store from './store.js';
 import { parseIng, hash } from './ing.js';
-import { CATEGORIES, catById, categorize, payeeKey, applyCategories, CAT_TYPES, builtinName, ruleFor } from './categories.js';
+import { CATEGORIES, catById, categorize, payeeKey, applyCategories, CAT_TYPES, builtinName, ruleFor, resolveCat, KEEP_CATS } from './categories.js';
 import * as A from './analysis.js';
 
 const $ = s => document.querySelector(s);
@@ -647,6 +647,34 @@ function catSheet(cat, from, to, ws, auto) {
 }
 
 const newCatId = () => 'c_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+
+// Categoriekeuze: typ een paar letters, de app vult aan. Alfabetisch; nieuwe categorie kan meteen.
+const catsAZ = (skip) => CATEGORIES.filter(c => c.id !== skip).sort((a, b) => a.name.localeCompare(b.name, 'nl'));
+function catPicker(id, label, cur, { allowNew = true, skip = '' } = {}) {
+  const c = cur ? catById(cur) : null;
+  return `<div class="field cp"><label for="${id}q">${label}</label><input id="${id}q" autocomplete="off" autocapitalize="sentences" placeholder="Typ om te zoeken" value="${esc(c ? c.name : '')}" data-new="${allowNew ? 1 : ''}" data-skip="${skip}"><input type="hidden" id="${id}" value="${c ? c.id : ''}"><div class="cplist" id="${id}l" hidden></div></div>`;
+}
+function wireCatPicker(id) {
+  const q = $('#' + id + 'q'), val = $('#' + id), box = $('#' + id + 'l');
+  const nameOf = v => v === '__new' ? val.dataset.name : (CATEGORIES.find(c => c.id === v)?.name || '');
+  const pick = (v, name) => { val.value = v; if (v === '__new') val.dataset.name = name; q.value = name; box.hidden = true; q.blur(); };
+  const show = () => {
+    const s = q.value.trim().toLowerCase(), all = catsAZ(q.dataset.skip);
+    const starts = c => c.name.toLowerCase().startsWith(s), word = c => c.name.toLowerCase().split(/[\s,]+/).some(w => w.startsWith(s));
+    const list = s ? [...all.filter(starts), ...all.filter(c => !starts(c) && word(c))] : all;
+    const exact = all.some(c => c.name.toLowerCase() === s);
+    box.innerHTML = list.map(c => `<button type="button" data-v="${c.id}" class="${c.id === val.value ? 'on' : ''}">${esc(c.name)}</button>`).join('')
+      + (q.dataset.new && s && !exact ? `<button type="button" data-v="__new" class="nw">+ Nieuwe categorie “${esc(q.value.trim())}”</button>` : '')
+      + (!list.length && !(q.dataset.new && s) ? '<p class="small muted" style="margin:8px 12px">Niets gevonden</p>' : '');
+    box.hidden = false;
+  };
+  box.addEventListener('pointerdown', e => e.preventDefault());
+  box.addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) pick(b.dataset.v, b.dataset.v === '__new' ? q.value.trim() : b.textContent); });
+  q.addEventListener('focus', () => { q.value = ''; show(); setTimeout(() => q.scrollIntoView({ block: 'start', behavior: 'smooth' }), 300); });
+  q.addEventListener('input', show);
+  q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); box.querySelector('button[data-v]')?.click(); } });
+  q.addEventListener('blur', () => { box.hidden = true; const hit = CATEGORIES.find(c => c.name.toLowerCase() === q.value.trim().toLowerCase()); if (hit) val.value = hit.id; q.value = nameOf(val.value); });
+}
 function catEditSheet(id) {
   const c = id ? CATEGORIES.find(x => x.id === id) : null;
   const custom = !c || c.custom;
@@ -655,8 +683,12 @@ function catEditSheet(id) {
   <form id="catF"><div class="field"><label for="k_name">Naam</label><input id="k_name" value="${esc(c ? c.name : '')}" placeholder="bijvoorbeeld Huisdieren" required></div>
   ${custom ? `<div class="field"><label for="k_type">Soort</label><select id="k_type">${CAT_TYPES.map(([v, l]) => `<option value="${v}" ${(c ? c.type : 'variabel') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
   <p class="small muted" style="margin-top:-4px">Dagelijkse uitgaven en Genieten zie je terug in Week, Maand en Jaar, met een gemiddelde en verwachting.</p>` : `<p class="small muted">Standaardnaam: ${esc(builtinName(c.id))}.</p>`}
-  <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn">Opslaan</button>${c && custom ? `<button type="button" class="btn danger" id="k_del">Verwijderen</button>` : ''}${c && !custom && builtinName(c.id) !== c.name ? '<button type="button" class="btn ghost" id="k_reset">Standaardnaam</button>' : ''}</div>
-  ${c && custom && used ? `<p class="small muted">${used} ${used === 1 ? 'boeking staat' : 'boekingen staan'} in deze categorie. Bij verwijderen komen ze onder Overig.</p>` : ''}</form>`);
+  <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn">Opslaan</button>${c && !KEEP_CATS.includes(c.id) ? `<button type="button" class="btn danger" id="k_del">Verwijderen…</button>` : ''}${c && !custom && builtinName(c.id) !== c.name ? '<button type="button" class="btn ghost" id="k_reset">Standaardnaam</button>' : ''}</div></form>
+  ${c && !KEEP_CATS.includes(c.id) ? `<div class="card" id="k_ask" hidden style="margin-top:14px;border-color:var(--out)">
+    <p style="margin-top:0"><b>Weet je zeker dat je “${esc(c.name)}” wilt verwijderen?</b></p>
+    <p class="small muted">${used ? `${used} ${used === 1 ? 'boeking staat' : 'boekingen staan'} in deze categorie. Kies waar ${used === 1 ? 'die' : 'die'} heen ${used === 1 ? 'moet' : 'moeten'}. Indeelregels en nieuwe boekingen gaan ook daarheen.` : 'Er staan geen boekingen in. Indeelregels en nieuwe boekingen gaan naar de categorie die je hier kiest.'}</p>
+    ${catPicker('k_to', 'Boekingen gaan naar', 'overig', { allowNew: false, skip: c.id })}
+    <div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn danger" id="k_yes">Ja, verwijderen</button><button type="button" class="btn ghost" id="k_no">Toch niet</button></div></div>` : ''}`);
   $('#catF').onsubmit = async e => {
     e.preventDefault();
     const name = $('#k_name').value.trim(); if (!name) return;
@@ -674,12 +706,20 @@ function catEditSheet(id) {
     closeSheet(); toast(c ? 'Opgeslagen' : 'Categorie toegevoegd');
   };
   const del = $('#k_del');
-  if (del) del.onclick = async () => {
-    const moved = S.txs.filter(t => !t.deleted && t.category === c.id).map(t => ({ ...t, category: 'overig', sure: false }));
-    S.settings = { ...S.settings, customCats: (S.settings.customCats || []).map(x => x.id === c.id ? { ...x, deleted: true } : x), rules: (S.settings.rules || []).filter(r => r.category !== c.id) };
-    applyCategories(S.settings);
-    await store.put([...moved, S.settings]); closeSheet(); toast('Categorie verwijderd');
-  };
+  if (del) {
+    wireCatPicker('k_to');
+    del.onclick = () => { $('#k_ask').hidden = false; $('#k_ask').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+    $('#k_no').onclick = () => { $('#k_ask').hidden = true; };
+    $('#k_yes').onclick = async () => {
+      const to = resolveCat($('#k_to').value || 'overig'); if (to === c.id) return toast('Kies een andere categorie');
+      const moved = S.txs.filter(t => !t.deleted && resolveCat(t.category) === c.id).map(t => ({ ...t, category: to }));
+      const catMoved = { ...(S.settings.catMoved || {}), [c.id]: to };
+      for (const k of Object.keys(catMoved)) if (catMoved[k] === c.id) catMoved[k] = to;
+      S.settings = { ...S.settings, catMoved, customCats: (S.settings.customCats || []).map(x => x.id === c.id ? { ...x, deleted: true } : x), rules: (S.settings.rules || []).map(r => r.category === c.id ? { ...r, category: to } : r) };
+      applyCategories(S.settings);
+      await store.put([...moved, S.settings]); closeSheet(); toast(moved.length ? `Verwijderd, ${moved.length} ${moved.length === 1 ? 'boeking' : 'boekingen'} naar ${catById(to).name}` : 'Categorie verwijderd');
+    };
+  }
   const rs = $('#k_reset');
   if (rs) rs.onclick = async () => { const catNames = { ...(S.settings.catNames || {}) }; delete catNames[c.id]; await saveSettings({ catNames }); closeSheet(); };
 }
@@ -900,7 +940,7 @@ function viewMore() {
     ['Samen en instellingen', [
       ['tasker', 'Automatisch via ING-meldingen', S.settings.pushLog?.length ? `laatste melding ${fmtShort(S.settings.pushLog[0].at.slice(0, 10))}` : 'met Tasker op Android'],
       ['samen', 'Samen gebruiken', S.sync === 'lokaal' || !S.sync ? 'nog niet ingesteld, alleen op dit apparaat' : S.sync],
-      ['categorieen', 'Categorieën', `${CATEGORIES.filter(c => c.custom).length ? CATEGORIES.filter(c => c.custom).length + ' eigen, ' : ''}toevoegen en hernoemen`],
+      ['categorieen', 'Categorieën', `${CATEGORIES.filter(c => c.custom).length ? CATEGORIES.filter(c => c.custom).length + ' eigen, ' : ''}toevoegen, hernoemen, verwijderen`],
       ['namen', 'Namen', people().join(' en ')],
       ['backup', 'Back-up', 'opslaan of terugzetten'],
       ['wissen', 'Alles wissen op dit apparaat', '', 'neg'],
@@ -970,6 +1010,7 @@ const SUBS = {
     const grp = CAT_TYPES.map(([type, label]) => [label, CATEGORIES.filter(c => (c.type === type || (type === 'variabel' && ['onvoorzien'].includes(c.type)) || (type === 'sparen' && c.type === 'intern')))]);
     return back('Categorieën') + `<button class="btn wide" data-act="catNew" style="margin-bottom:6px">+ Nieuwe categorie</button>
     ${grp.map(([h, list]) => `<p class="grp">${h}</p><div class="card menu">${list.map(c => `<button class="row" data-act="catEdit" data-id="${c.id}"><span class="l"><span class="t">${esc(c.name)}${c.custom ? ' <span class="tag acc">eigen</span>' : ''}</span>${!c.custom && builtinName(c.id) !== c.name ? `<em>was: ${esc(builtinName(c.id))}</em>` : ''}</span><span class="muted">›</span></button>`).join('')}</div>`).join('')}
+    ${Object.keys(S.settings.catMoved || {}).filter(k => builtinName(k)).length ? `<p class="grp">Verwijderde standaardcategorieën</p><div class="card menu">${Object.entries(S.settings.catMoved).filter(([k]) => builtinName(k)).map(([k, v]) => `<div class="row"><span class="l"><span class="t">${esc(builtinName(k))}</span><em>boekingen gingen naar ${esc(catById(v).name)}</em></span><button class="btn small ghost" data-act="catBack" data-id="${k}">Terugzetten</button></div>`).join('')}</div>` : ''}
     ${(S.settings.rules || []).length ? `<p class="grp">Indeelregels</p><div class="card menu">${S.settings.rules.map((r, i) => `<div class="row"><span class="l"><span class="t">${esc(r.match || 'alles')}</span><em>${r.text ? `omschrijving bevat “${esc(r.text)}” · ` : ''}→ ${esc(catById(r.category).name)}</em></span><button class="btn small ghost" data-act="ruleDel" data-i="${i}">Weg</button></div>`).join('')}</div>` : ''}
     <p class="small muted">Eigen categorieën en andere namen gelden voor jullie allebei. Een boeking zet je in een categorie via de boeking zelf; vink daar "Alles van … zo indelen" aan, dan onthoudt de app het voor die winkel.</p>`;
   },
@@ -1032,10 +1073,9 @@ function editSheet(id) {
   <form id="editF">
     <div class="field"><label for="x_name">Naam</label><input id="x_name" value="${esc(t.label || nice(t.name))}" placeholder="${esc(t.name)}"></div>
     ${A.isGenericName(t.name) ? '<p class="small muted" style="margin:-4px 0 12px">De ING-melding noemde geen winkel. Een naam hier geldt alleen voor deze boeking; de echte naam komt met het ING-bestand.</p>' : `<label class="small" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px"><input type="checkbox" id="x_alias" style="width:auto" checked> Altijd zo noemen, ook eerdere en nieuwe boekingen van “${esc(nameKey(t.name))}”</label>`}
-    <div class="field"><label for="x_cat">Categorie</label><select id="x_cat">${CATEGORIES.map(c => `<option value="${c.id}" ${c.id === t.category ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new">+ Nieuwe categorie…</option></select></div>
+    ${catPicker('x_cat', 'Categorie', t.category)}
     ${t.source === 'ing' ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px"><input type="checkbox" id="x_rule" style="width:auto" checked> Alles van “${esc(payeeKey(t.name) || t.name)}” zo indelen</label>` : ''}
     ${t.source === 'ing' && t.notes ? `<div class="field" style="margin-top:-6px"><label for="x_text" class="small">Alleen als de omschrijving dit woord bevat (mag leeg)</label><input id="x_text" placeholder="bijvoorbeeld creditcard" value="${esc(S.settings.rules?.find(r => r.text && r.match === (payeeKey(t.name) || t.name.toLowerCase()) && r.category === t.category && (t.notes || '').toLowerCase().includes(r.text))?.text || '')}"></div>` : ''}
-    <div class="field" id="x_newbox" hidden><label for="x_newcat">Naam nieuwe categorie</label><input id="x_newcat" placeholder="bijvoorbeeld Huisdieren"></div>
     <div class="field"><label for="x_who">Wie</label><select id="x_who"><option value="">onbekend</option>${[0, 1, 'samen'].map(w => `<option value="${w}" ${String(w) === String(t.who) ? 'selected' : ''}>${esc(whoLabel(w))}</option>`).join('')}</select></div>
     <div class="field"><label for="x_count">Meetellen in voorspellingen</label><select id="x_count">
       <option value="">Normaal</option>
@@ -1044,13 +1084,14 @@ function editSheet(id) {
     <div class="field"><label for="x_note">Notitie</label><input id="x_note" value="${esc(t.note || '')}"></div>
     <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn">Opslaan</button>${t.source === 'manual' ? '<button type="button" class="btn danger" data-act="delTx">Verwijderen</button>' : ''}</div>
   </form>`);
-  $('#x_cat').onchange = () => { const n = $('#x_cat').value === '__new'; $('#x_newbox').hidden = !n; if (n) $('#x_newcat').focus(); };
+  wireCatPicker('x_cat');
   $('#editF').addEventListener('submit', async e => {
     e.preventDefault();
     const w = $('#x_who').value; const who = w === '' ? '' : w === 'samen' ? 'samen' : Number(w);
-    let cat = $('#x_cat').value;
-    if (cat === '__new') {
-      const nm = $('#x_newcat').value.trim(); if (!nm) return toast('Geef de nieuwe categorie een naam');
+    let cat = $('#x_cat').value || t.category;
+    const isNew = cat === '__new';
+    if (isNew) {
+      const nm = ($('#x_cat').dataset.name || '').trim(); if (!nm) return toast('Geef de nieuwe categorie een naam');
       cat = newCatId();
       S.settings = { ...S.settings, customCats: [...(S.settings.customCats || []), { id: cat, name: nm, type: t.amount > 0 ? 'inkomen' : 'variabel' }] };
       applyCategories(S.settings);
@@ -1078,7 +1119,7 @@ function editSheet(id) {
       }
       S.settings = { ...S.settings, rules };
     }
-    if (aliasChanged || $('#x_rule')?.checked || $('#x_cat').value === '__new') upd.push(S.settings);
+    if (aliasChanged || $('#x_rule')?.checked || isNew) upd.push(S.settings);
     upd[0].manualCat = true;
     const nTx = upd.filter(d => d.id !== 'settings').length;
     await store.put(upd); closeSheet(); toast(aliasChanged ? 'Naam onthouden, ook voor de andere boekingen' : nTx > 1 ? `${nTx} boekingen ingedeeld` : 'Opgeslagen');
@@ -1344,6 +1385,7 @@ document.addEventListener('click', async e => {
   if (a === 'fixEdit') return fixSheet(el.dataset.key, el.dataset.date, Number(el.dataset.auto), el.dataset.name);
   if (a === 'ruleDel') return saveSettings({ rules: (S.settings.rules || []).filter((_, i) => i !== Number(el.dataset.i)) });
   if (a === 'catEdit') return catEditSheet(el.dataset.id);
+  if (a === 'catBack') { const catMoved = { ...(S.settings.catMoved || {}) }; delete catMoved[el.dataset.id]; await saveSettings({ catMoved }); toast('Teruggezet. Nieuwe boekingen komen er weer in.'); return; }
   if (a === 'catList') return catSheet(el.dataset.cat, el.dataset.from, el.dataset.to, el.dataset.ws || '', Number(el.dataset.auto || 0));
   if (a === 'ovEdit') return ovrSheet(el.dataset.cat, el.dataset.ws, Number(el.dataset.auto));
   if (a === 'copyJs') { try { await navigator.clipboard.writeText(S.taskerJs); toast('Code gekopieerd'); } catch { toast('Kopiëren lukte niet, open "Code bekijken"'); } return; }
