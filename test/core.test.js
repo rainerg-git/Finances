@@ -200,3 +200,10 @@ test('melding zonder winkelnaam krijgt een neutrale naam, die je niet als vaste 
   assert.equal(A.parsePush('Bedrag betaald', '-24,08 EUR van rekening *918. Naar: Albert Heijn 1234').name, 'Albert Heijn 1234');
   assert.equal(A.parsePush('Bedrag ontvangen', '+150,00 EUR op rekening *918.').name, A.GENERIC_IN);
 });
+
+test('winkel na rekeningnummer in ING-melding', () => {
+  const a = A.parsePush('ING', '-25,99 EUR van rekening *918. Gall & Gall 6883');
+  assert.equal(a.name, 'Gall & Gall'); assert.equal(a.amount, -2599);
+  assert.equal(A.parsePush('', '-102,86 EUR van rekening *918. Albert Heijn 1045').name, 'Albert Heijn');
+  assert.ok(A.isGenericName(A.parsePush('', '-24,08 EUR van rekening *918.').name));
+});

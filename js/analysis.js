@@ -706,6 +706,9 @@ export function parsePush(title = '', text = '') {
   if (!name) {
     const left = String(text).replace(AMT, ' ').replace(/\b(van|op|naar)\s+(je\s+)?rekening\s*[*•·.…xX]*\s*\d{0,4}/gi, ' ').replace(/[.…\s]+/g, ' ').trim();
     if (!left || /^(eur|euro)?$/i.test(left)) return { amount, name: amount > 0 ? GENERIC_IN : GENERIC_OUT, balance, unknown: true };
+    // "-25,99 EUR van rekening *918. Gall & Gall 6883": de winkel staat na het rekeningnummer
+    const shop = left.replace(/^(eur|euro)\b\s*/i, '').replace(/^(naar|aan|bij|van)\s*:?\s+/i, '').replace(/\s+(nr\.?\s*)?\d{2,6}$/i, '').trim();
+    if (shop.length > 1) name = shop;
   }
   if (!name || /^(je|jouw|uw|rekening|betaalrekening)\b/i.test(name)) {
     // geen "bij/aan/van": neem de meldingstekst zonder bedragen en standaardwoorden
