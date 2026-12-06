@@ -482,6 +482,17 @@ export function adjusted(settings, r, d) {
   return r.amount;
 }
 
+// Op welke dag valt een vaste post? Standaard op zijn gebruikelijke dag; zelf verzet via fixedAdj[key#maand] = datum.
+// Geeft de maanden (YYYY-MM) waarvan de post op dag d valt.
+export function fixedOn(settings, r, d) {
+  const a = (settings && settings.fixedAdj) || {}, m = d.slice(0, 7), x = toDate(d), out = [];
+  const lastDom = new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate();
+  if (Math.min(r.day, lastDom) === x.getDate() && !a[r.key + '#' + m]) out.push(m);
+  for (const mm of [addMonths(m, -1), m, addMonths(m, 1)]) if (a[r.key + '#' + mm] === d && !out.includes(mm)) out.push(mm);
+  return out;
+}
+export const defaultFixedDate = (r, m) => { const last = new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate(); return m + '-' + String(Math.min(r.day, last)).padStart(2, '0'); };
+
 // Verwacht saldo op een datum (eind van de week of maand), dag voor dag. Begint bij het laatst bekende saldo.
 export function projectTo(txs, settings, today, target) {
   const bal = latestBalance(txs, settings);
@@ -493,7 +504,7 @@ export function projectTo(txs, settings, today, target) {
   for (let d = addDays(bal.date, 1); d <= target; d = addDays(d, 1)) {
     const x = toDate(d), dom = x.getDate();
     const lastDom = new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate();
-    for (const r of fm.fixed) if (Math.min(r.day, lastDom) === dom) { const v = adjusted(settings, r, d); amount += v; fixed += v; }
+    for (const r of fm.fixed) for (const mm of fixedOn(settings, r, d)) { const v = adjusted(settings, r, mm + '-01'); amount += v; fixed += v; }
     for (const y of yearly) if (y.next === d) { amount += y.amount; fixed += y.amount; }
     const v = fm.perDay[(x.getDay() + 6) % 7];
     amount += fm.otherPerDay - v - inc.perDay; daily -= v + inc.perDay; other += fm.otherPerDay;
@@ -521,7 +532,7 @@ export function expectedItems(txs, settings, today, from, to) {
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const x = toDate(d), dom = x.getDate();
     const lastDom = new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate();
-    for (const r of rec) if (Math.min(r.day, lastDom) === dom) { const v = adjusted(settings, r, d); out.push({ date: d, name: r.name, amount: v, auto: r.amount, key: r.key, adj: v !== r.amount, category: r.category }); }
+    for (const r of rec) for (const mm of fixedOn(settings, r, d)) { const v = adjusted(settings, r, mm + '-01'), def = defaultFixedDate(r, mm); out.push({ date: d, month: mm, def, name: r.name, amount: v, auto: r.amount, key: r.key, adj: v !== r.amount || def !== d, moved: def !== d, category: r.category }); }
     for (const y of yearly) if (y.next === d) out.push({ date: d, name: y.name, amount: y.amount, category: y.category || 'overig', yearly: true });
   }
   return out;
@@ -612,16 +623,16 @@ export function monthEndBalance(txs, month) {
 // ---------- geplande uitgaven ----------
 // Telt alleen mee zolang de bank nog niet zover is (daarna staat de echte boeking erin)
 export function plannedIn(plans, from, to, after = '', cat = null) {
-  return (plans || []).filter(p => !p.deleted && p.date >= from && p.date <= to && p.date > after && (!cat || p.category === cat)).reduce((a, p) => a - p.amount, 0);
+  return (plans || []).filter(p => !p.deleted && p.amount < 0 && p.date >= from && p.date <= to && p.date > after && (!cat || p.category === cat)).reduce((a, p) => a - p.amount, 0);
 }
 // Zoek de echte bankboeking bij een geplande uitgave: binnen 4 dagen, bedrag ongeveer gelijk
 export function matchPlan(plan, txs) {
   let best = null, score = 1e9;
   for (const t of effective(txs)) {
-    if (t.source !== 'ing' || t.amount >= 0) continue;
+    if (t.source !== 'ing' || (t.amount >= 0) !== (plan.amount >= 0)) continue;
     const d = Math.abs(daysBetween(plan.date, t.date));
     if (d > 4) continue;
-    const r = Math.abs(t.amount - plan.amount) / -plan.amount;
+    const r = Math.abs(t.amount - plan.amount) / Math.abs(plan.amount);
     if (r > 0.35) continue;
     const sc = d + r * 10 + (t.category === plan.category ? 0 : 3);
     if (sc < score) { score = sc; best = t; }

@@ -207,3 +207,14 @@ test('winkel na rekeningnummer in ING-melding', () => {
   assert.equal(A.parsePush('', '-102,86 EUR van rekening *918. Albert Heijn 1045').name, 'Albert Heijn');
   assert.ok(A.isGenericName(A.parsePush('', '-24,08 EUR van rekening *918.').name));
 });
+
+test('vaste post verzetten naar andere datum', () => {
+  const r = { key: '+salaris', day: 25, amount: 300000 };
+  const st = { fixedAdj: { '+salaris#2026-12': '2026-12-19' } };
+  assert.deepEqual(A.fixedOn(st, r, '2026-12-25'), []);
+  assert.deepEqual(A.fixedOn(st, r, '2026-12-19'), ['2026-12']);
+  assert.deepEqual(A.fixedOn(st, r, '2027-01-25'), ['2027-01']);
+  const st2 = { fixedAdj: { '+salaris#2027-01': '2026-12-30' } };
+  assert.deepEqual(A.fixedOn(st2, r, '2026-12-30'), ['2027-01']);
+  assert.deepEqual(A.fixedOn(st2, r, '2026-12-25'), ['2026-12']);
+});

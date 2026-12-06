@@ -238,34 +238,40 @@ function incSheet() {
 // verwachte vaste post (salaris, huur): tik om het bedrag aan te passen
 function expRow(it) {
   if (!it.key) return `<div class="row"><span class="l"><span class="t">${esc(nice(it.name))}</span><em>${fmtDay(it.date)} · verwacht</em></span><span class="n ${it.amount > 0 ? 'pos' : ''}">${signed(it.amount)}</span></div>`;
-  return `<button class="row" data-act="fixEdit" data-key="${esc(it.key)}" data-date="${it.date}" data-auto="${it.auto}" data-name="${esc(nice(it.name))}"><span class="l"><span class="t">${esc(nice(it.name))}</span><em>${fmtDay(it.date)} · verwacht${it.adj ? ' · <span class="acc">aangepast</span>' : ''}</em></span><span class="n ${it.amount > 0 ? 'pos' : ''}">${signed(it.amount)}</span></button>`;
+  return `<button class="row" data-act="fixEdit" data-key="${esc(it.key)}" data-date="${it.date}" data-m="${it.month || it.date.slice(0, 7)}" data-def="${it.def || it.date}" data-auto="${it.auto}" data-name="${esc(nice(it.name))}"><span class="l"><span class="t">${esc(nice(it.name))}</span><em>${fmtDay(it.date)} · verwacht${it.moved ? ' · <span class="acc">verzet</span>' : it.adj ? ' · <span class="acc">aangepast</span>' : ''}</em></span><span class="n ${it.amount > 0 ? 'pos' : ''}">${signed(it.amount)}</span></button>`;
 }
-function fixSheet(key, date, auto, name) {
-  const m = date.slice(0, 7), adj = S.settings.fixedAdj || {};
-  const one = adj[key + '@' + m], std = adj[key];
-  const cur = A.adjusted(S.settings, { key, amount: auto }, date);
+function fixSheet(key, date, auto, name, m = date.slice(0, 7), def = date) {
+  const adj = S.settings.fixedAdj || {};
+  const one = adj[key + '@' + m], std = adj[key], moved = adj[key + '#' + m];
+  const cur = A.adjusted(S.settings, { key, amount: auto }, m + '-01');
+  const lastOf = mm => { const d = new Date(Number(mm.slice(0, 4)), Number(mm.slice(5, 7)), 0); return mm + '-' + String(d.getDate()).padStart(2, '0'); };
   const mn = MONTHS_LONG[Number(m.slice(5, 7)) - 1];
   openSheet(`<div class="hd"><h2 style="margin:0">${esc(name)}</h2><button class="iconbtn" data-act="close" aria-label="Sluiten">×</button></div>
-  <p class="muted" style="margin-top:0">Verwacht rond ${fmtDay(date)}. De app rekent automatisch met <b class="n">${signed(auto)}</b>, het gewone bedrag van de laatste maanden. Klopt dat niet, vul dan het bedrag in dat jullie verwachten.</p>
+  <p class="muted" style="margin-top:0">Verwacht rond ${fmtDay(date)}. De app rekent automatisch met <b class="n">${signed(auto)}</b>, het gewone bedrag van de laatste maanden. Klopt het bedrag of de datum niet, pas het dan hier aan.</p>
   <form id="fixF"><input class="amount" id="f_amount" inputmode="decimal" value="${(Math.abs(cur) / 100).toFixed(2).replace('.', ',')}" required>
-  <div class="field" style="margin-top:12px"><label class="small" style="display:flex;gap:8px;align-items:center"><input type="radio" name="f_when" value="one" style="width:auto" ${std && one == null ? '' : 'checked'}> Alleen in ${mn}</label>
-  <label class="small" style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="radio" name="f_when" value="std" style="width:auto" ${std && one == null ? 'checked' : ''}> Vanaf ${mn} elke maand</label></div>
+  <div class="field" style="margin-top:12px"><label for="f_date">Datum${moved ? ` <span class="acc">(normaal ${fmtShort(def)})</span>` : ''}</label><input id="f_date" type="date" value="${date}" min="${A.addMonths(m, -1)}-01" max="${lastOf(A.addMonths(m, 1))}"></div>
+  <div class="field" style="margin-top:12px"><label class="small" style="display:flex;gap:8px;align-items:center"><input type="radio" name="f_when" value="one" style="width:auto" ${std && one == null ? '' : 'checked'}> Bedrag alleen in ${mn}</label>
+  <label class="small" style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="radio" name="f_when" value="std" style="width:auto" ${std && one == null ? 'checked' : ''}> Bedrag vanaf ${mn} elke maand</label></div>
   <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn">Opslaan</button><button type="button" class="btn ghost" id="f_zero">Komt niet in ${mn}</button></div>
-  ${one != null || std ? `<button type="button" class="link" id="f_reset" style="display:block;margin:12px auto 0">Terug naar automatisch (${signed(auto)})</button>` : ''}</form>`);
+  ${one != null || std || moved ? `<button type="button" class="link" id="f_reset" style="display:block;margin:12px auto 0">Terug naar automatisch (${signed(auto)})</button>` : ''}</form>`);
   const save = async (val, when) => {
     const a = { ...(S.settings.fixedAdj || {}) };
-    if (when === 'std') { a[key] = { amount: val, from: m }; delete a[key + '@' + m]; } else a[key + '@' + m] = val;
+    if (when === 'std') { a[key] = { amount: val, from: m }; delete a[key + '@' + m]; } else if (when !== 'keep') a[key + '@' + m] = val;
+    const nd = $('#f_date').value;
+    if (nd && nd !== def) a[key + '#' + m] = nd; else delete a[key + '#' + m];
     await saveSettings({ fixedAdj: a }); closeSheet(); toast('Verwachting aangepast');
   };
   $('#fixF').onsubmit = e => {
     e.preventDefault();
     const v = parseEuro($('#f_amount').value);
     if (!Number.isFinite(v)) return toast('Vul een bedrag in');
-    save(Math.sign(auto || 1) * Math.abs(v), $('#fixF').querySelector('input[name=f_when]:checked').value);
+    const val = Math.sign(auto || 1) * Math.abs(v);
+    // alleen de datum verzet: bedrag niet als aanpassing opslaan
+    save(val, val === cur && one == null && !std ? 'keep' : $('#fixF').querySelector('input[name=f_when]:checked').value);
   };
   $('#f_zero').onclick = () => save(0, 'one');
   const r = $('#f_reset');
-  if (r) r.onclick = async () => { const a = { ...(S.settings.fixedAdj || {}) }; delete a[key]; delete a[key + '@' + m]; await saveSettings({ fixedAdj: a }); closeSheet(); toast('Weer automatisch'); };
+  if (r) r.onclick = async () => { const a = { ...(S.settings.fixedAdj || {}) }; delete a[key]; delete a[key + '@' + m]; delete a[key + '#' + m]; await saveSettings({ fixedAdj: a }); closeSheet(); toast('Weer automatisch'); };
 }
 
 function txRow(t) {
@@ -601,33 +607,39 @@ function planSection(from, to, lastBank, canAdd, defDate, cyc = []) {
   const rowC = x => `<div class="row"><span class="l"><span class="t"><span class="dot auto"></span>${esc(nice(x.name).replace(/\s+(PLAATS|NLD).*$/i, ''))}</span><em>${fmtDay(x.date)} · ${x.replacedBy ? `telt niet: zelf gepland` : every(x.every)}</em></span><span class="n muted">${x.replacedBy ? '' : '± ' + eur(x.amount)}</span></div>`;
   const rowP = p => {
     const done = p.date <= lastBank, tx = done ? A.matchPlan(p, S.txs) : null;
-    const st = tx ? `betaald: ${esc(tx.name.slice(0, 22))} ${signed(tx.amount)}` : done ? 'geweest, telt niet meer mee' : 'gepland';
-    return `<button class="row" data-act="planEdit" data-id="${esc(p.id)}"><span class="l"><span class="t"><span class="dot pl"></span>${esc(p.name)}</span><em>${fmtDay(p.date)} · ${esc(catById(p.category).name)}${p.who === 0 || p.who === 1 ? ' · ' + esc(whoLabel(p.who)) : ''}${done ? ' · ' + st : ''}</em></span><span class="n ${done ? 'muted' : ''}">${signed(p.amount)}</span></button>`;
+    const st = tx ? `${p.amount > 0 ? 'ontvangen' : 'betaald'}: ${esc(tx.name.slice(0, 22))} ${signed(tx.amount)}` : done ? 'geweest, telt niet meer mee' : 'gepland';
+    return `<button class="row" data-act="planEdit" data-id="${esc(p.id)}"><span class="l"><span class="t"><span class="dot pl"></span>${esc(p.name)}</span><em>${fmtDay(p.date)} · ${esc(catById(p.category).name)}${p.who === 0 || p.who === 1 ? ' · ' + esc(whoLabel(p.who)) : ''}${done ? ' · ' + st : ''}</em></span><span class="n ${done ? 'muted' : p.amount > 0 ? 'pos' : ''}">${signed(p.amount)}</span></button>`;
   };
   return `<section class="daycard"><header><span>Gepland</span>${canAdd ? `<button class="btn small" data-act="planAdd" data-d="${defDate}">+ Gepland</button>` : ''}</header>
-    ${list.length || cyc.length ? `<div class="list">${list.map(rowP).join('')}${cyc.map(rowC).join('')}</div>${cyc.length ? '<p class="small muted legend">' + (list.length ? '<span class="dot pl"></span>zelf gepland ' : '') + '<span class="dot auto"></span>automatisch, herkend uit jullie geschiedenis</p>' : ''}` : '<p class="small muted" style="margin:8px 0 10px">Iets op de planning, zoals een etentje of de bioscoop? Zet het hier alvast neer, dan rekent de prognose ermee.</p>'}</section>`;
+    ${list.length || cyc.length ? `<div class="list">${list.map(rowP).join('')}${cyc.map(rowC).join('')}</div>${cyc.length ? '<p class="small muted legend">' + (list.length ? '<span class="dot pl"></span>zelf gepland ' : '') + '<span class="dot auto"></span>automatisch, herkend uit jullie geschiedenis</p>' : ''}` : '<p class="small muted" style="margin:8px 0 10px">Iets op de planning, zoals een etentje, of juist geld dat binnenkomt? Zet het hier alvast neer, dan rekent de prognose ermee.</p>'}</section>`;
 }
 function planSheet(id, defDate) {
   const p = id ? (S.plans || []).find(x => x.id === id) : null;
-  const cats = CATEGORIES.filter(c => ['variabel', 'genieten', 'onvoorzien'].includes(c.type) && c.id !== 'contant');
+  let inc = p ? p.amount > 0 : false;
+  const catsFor = i => i ? CATEGORIES.filter(c => c.type === 'inkomen') : CATEGORIES.filter(c => ['variabel', 'genieten', 'onvoorzien', 'vast'].includes(c.type) && c.id !== 'contant').sort((a, b) => a.name.localeCompare(b.name, 'nl'));
   const cat = p?.category || 'genieten';
-  openSheet(`<div class="hd"><h2 style="margin:0">${p ? 'Geplande uitgave' : 'Uitgave plannen'}</h2><button class="iconbtn" data-act="close" aria-label="Sluiten">×</button></div>
-  <form id="planF"><input class="amount" id="p_amount" inputmode="decimal" placeholder="€ 0" value="${p ? (-p.amount / 100).toString().replace('.', ',') : ''}" required>
-  <div class="field"><label for="p_name">Wat</label><input id="p_name" placeholder="Bijv. etentje met z'n tweeën" value="${esc(p?.name || '')}" required></div>
+  const chipsHtml = (i, sel) => catsFor(i).map(c => `<button type="button" class="chip ${c.id === sel ? 'on' : ''}" data-cat="${c.id}">${esc(c.name)}</button>`).join('');
+  openSheet(`<div class="hd"><h2 style="margin:0" id="p_title">${p ? (inc ? 'Verwachte inkomsten' : 'Geplande uitgave') : 'Plannen'}</h2><button class="iconbtn" data-act="close" aria-label="Sluiten">×</button></div>
+  <form id="planF"><div class="chips" id="p_dir" style="margin-bottom:10px"><button type="button" class="chip ${inc ? '' : 'on'}" data-dir="out">Uitgave</button><button type="button" class="chip ${inc ? 'on' : ''}" data-dir="in">Inkomsten</button></div>
+  <input class="amount" id="p_amount" inputmode="decimal" placeholder="€ 0" value="${p ? (Math.abs(p.amount) / 100).toString().replace('.', ',') : ''}" required>
+  <div class="field"><label for="p_name">Wat</label><input id="p_name" placeholder="${inc ? 'Bijv. terugbetaling, bonus, verkoop' : "Bijv. etentje met z'n tweeën"}" value="${esc(p?.name || '')}" required></div>
   <div class="field"><label for="p_date">Wanneer</label><input id="p_date" type="date" value="${p?.date || defDate || today()}" min="${today()}" required></div>
-  <div class="field"><label>Categorie</label><div class="chips" id="p_cats">${cats.map(c => `<button type="button" class="chip ${c.id === cat ? 'on' : ''}" data-cat="${c.id}">${esc(c.name)}</button>`).join('')}</div></div>
+  <div class="field"><label>Categorie</label><div class="chips" id="p_cats">${chipsHtml(inc, cat)}</div></div>
   <div class="field"><label for="p_who">Wie</label><select id="p_who">${['samen', 0, 1].map(w => `<option value="${w}" ${String(w) === String(p?.who ?? 'samen') ? 'selected' : ''}>${esc(whoLabel(w))}</option>`).join('')}</select></div>
-  <p class="small muted">Dit komt bovenop jullie normale uitgaven en telt mee in de prognoses. Komt de echte betaling binnen via de bank, dan telt de app hem niet dubbel.</p>
+  <p class="small muted">Dit komt bovenop wat jullie normaal uitgeven en ontvangen, en telt mee in de prognoses. Komt de echte boeking binnen via de bank, dan telt de app hem niet dubbel.</p>
   <button class="btn wide">${p ? 'Opslaan' : 'Plannen'}</button>${p ? '<button type="button" class="link neg" data-act="planDel" style="display:block;margin:12px auto 0">Verwijderen</button>' : ''}</form>`);
   let chosen = cat;
+  $('#p_dir').onclick = e => { const b = e.target.closest('[data-dir]'); if (!b) return; inc = b.dataset.dir === 'in'; $('#p_dir').querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b));
+    if (!catsFor(inc).some(c => c.id === chosen)) chosen = inc ? 'inkomen' : 'genieten';
+    $('#p_cats').innerHTML = chipsHtml(inc, chosen); $('#p_name').placeholder = inc ? 'Bijv. terugbetaling, bonus, verkoop' : "Bijv. etentje met z'n tweeën"; };
   $('#p_cats').onclick = e => { const b = e.target.closest('[data-cat]'); if (!b) return; chosen = b.dataset.cat; $('#p_cats').querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); };
   $('#planF').onsubmit = async e => {
     e.preventDefault();
     const v = parseEuro($('#p_amount').value);
     if (!Number.isFinite(v) || !v) return toast('Vul een bedrag in');
     const w = $('#p_who').value;
-    const doc = { ...(p || { id: 'plan_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), source: 'plan', createdAt: new Date().toISOString() }), name: $('#p_name').value.trim(), amount: -Math.abs(v), date: $('#p_date').value, category: chosen, who: w === 'samen' ? 'samen' : Number(w) };
-    await store.put(doc); closeSheet(); toast(p ? 'Opgeslagen' : 'Gepland');
+    const doc = { ...(p || { id: 'plan_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), source: 'plan', createdAt: new Date().toISOString() }), name: $('#p_name').value.trim(), amount: inc ? Math.abs(v) : -Math.abs(v), date: $('#p_date').value, category: chosen, who: w === 'samen' ? 'samen' : Number(w) };
+    await store.put(doc); closeSheet(); toast(p ? 'Opgeslagen' : inc ? 'Inkomsten gepland' : 'Gepland');
   };
   const del = $('#sheet [data-act=planDel]');
   if (del) del.onclick = async () => { await store.put({ ...p, deleted: true }); closeSheet(); toast('Verwijderd'); };
@@ -1382,7 +1394,7 @@ document.addEventListener('click', async e => {
     return;
   }
   if (a === 'incEdit') return incSheet();
-  if (a === 'fixEdit') return fixSheet(el.dataset.key, el.dataset.date, Number(el.dataset.auto), el.dataset.name);
+  if (a === 'fixEdit') return fixSheet(el.dataset.key, el.dataset.date, Number(el.dataset.auto), el.dataset.name, el.dataset.m, el.dataset.def);
   if (a === 'ruleDel') return saveSettings({ rules: (S.settings.rules || []).filter((_, i) => i !== Number(el.dataset.i)) });
   if (a === 'catEdit') return catEditSheet(el.dataset.id);
   if (a === 'catBack') { const catMoved = { ...(S.settings.catMoved || {}) }; delete catMoved[el.dataset.id]; await saveSettings({ catMoved }); toast('Teruggezet. Nieuwe boekingen komen er weer in.'); return; }
