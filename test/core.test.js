@@ -218,3 +218,17 @@ test('vaste post verzetten naar andere datum', () => {
   assert.deepEqual(A.fixedOn(st2, r, '2026-12-30'), ['2027-01']);
   assert.deepEqual(A.fixedOn(st2, r, '2026-12-25'), ['2026-12']);
 });
+
+test('instellingen samenvoegen per onderdeel', async () => {
+  const S = await import('../js/store.js');
+  const rainer = S.stampSettings(null, { id: 'settings', balanceOverride: { amount: 100 }, rules: [{ match: 'x' }], people: ['R', 'S'], updatedAt: 100 }, 100);
+  // ander apparaat wijzigt later alleen de namen
+  const sandra = S.stampSettings({ ...rainer }, { ...rainer, people: ['Rainer', 'Sandra'], updatedAt: 200 }, 200);
+  const m = S.mergeSettings(rainer, sandra);
+  assert.deepEqual(m.people, ['Rainer', 'Sandra']);
+  assert.deepEqual(m.balanceOverride, { amount: 100 });
+  // ondertussen past dit apparaat het saldo aan (nog later): blijft staan
+  const r2 = S.stampSettings(rainer, { ...rainer, balanceOverride: { amount: 200 }, updatedAt: 300 }, 300);
+  const m2 = S.mergeSettings(r2, sandra);
+  assert.deepEqual(m2.balanceOverride, { amount: 200 }); assert.deepEqual(m2.people, ['Rainer', 'Sandra']);
+});

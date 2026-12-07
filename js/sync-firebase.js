@@ -3,7 +3,7 @@
 // firebase-config.js is ingevuld.
 import { FIREBASE_CONFIG } from './firebase-config.js';
 import { deriveKey, newSalt, encrypt, decrypt, exportKey, importKey } from './crypto.js';
-import { meta } from './store.js';
+import { meta, setJoining, put as putDocs, all as allDocs } from './store.js';
 
 const V = '10.12.2';
 const URL = `https://www.gstatic.com/firebasejs/${V}/`;
@@ -95,7 +95,11 @@ export async function makeSyncer(onStatus = () => {}, onInbox = null) {
     hid: h.hid,
     async start(applyRemote, localDocs) {
       const lastPush = (await meta('lastPush')) || 0;
-      const todo = localDocs.filter(d => (d.updatedAt || 0) > lastPush);
+      const fresh = !(await meta('lastSeen')) && !(await meta('settingsSynced'));
+      setJoining(fresh);
+      // nieuw aangesloten apparaat: eigen instellingen niet in één keer naar het huishouden sturen;
+      // eerst die van het huishouden ophalen en samenvoegen
+      const todo = localDocs.filter(d => (d.updatedAt || 0) > lastPush && !(fresh && d.id === 'settings'));
       for (let i = 0; i < todo.length; i += 400) await push(todo.slice(i, i + 400));
       const since = (await meta('lastSeen')) || 0;
       unsub = fs.onSnapshot(fs.query(col, fs.where('updatedAt', '>', since)), async snap => {
@@ -107,6 +111,11 @@ export async function makeSyncer(onStatus = () => {}, onInbox = null) {
           try { docs.push(await decrypt(key, v)); max = Math.max(max, v.updatedAt); } catch (e) { console.warn('ontsleutelen mislukt', e); }
         }
         if (docs.length) { await applyRemote(docs); await meta('lastSeen', max); }
+        if (!snap.metadata.fromCache && !(await meta('settingsSynced'))) {
+          await meta('settingsSynced', true); setJoining(false);
+          // nieuw huishouden zonder instellingen in de gedeelde opslag: die van dit apparaat sturen
+          if (!docs.some(d => d.id === 'settings')) { const { settings } = await allDocs(); await putDocs(settings); }
+        }
         onStatus(snap.metadata.fromCache ? 'offline' : 'live');
       }, e => onStatus('fout: ' + e.message));
       if (onInbox) {
