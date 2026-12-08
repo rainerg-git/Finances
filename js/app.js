@@ -328,6 +328,8 @@ function dayCards(txs, byBook = false) {
   }).join('');
 }
 
+// laatste dag met gegevens: ING-bestand of pushmelding
+const lastDataDate = () => S.txs.filter(t => (t.source === 'ing' || t.source === 'melding') && !t.deleted).map(t => t.date).sort().pop() || '';
 function viewWeek() {
   if (!S.txs.length) return emptyState();
   const t0 = today();
@@ -363,8 +365,9 @@ function viewCat() {
   const t0 = today(), cw = A.weekStart(t0), ws = S.ws, we = A.addDays(ws, 6);
   const isNow = ws === cw, future = ws > cw;
   const lastBank = S.txs.filter(t => t.source === 'ing' && !t.deleted).map(t => t.date).sort().pop() || '';
-  const hasData = !future && lastBank >= ws;
-  const partial = hasData && lastBank < we;
+  const lastData = lastDataDate();
+  const hasData = !future && lastData >= ws;
+  const partial = hasData && lastData < we;
   const cats = CATEGORIES.filter(c => ['variabel', 'genieten', 'onvoorzien'].includes(c.type));
   const cycFrom = future ? ws : A.addDays(lastBank || t0, 1);
   const cyc = future || isNow ? A.cycleItems(S.txs, t0, cycFrom > ws ? cycFrom : ws, we, S.plans) : [];
@@ -378,7 +381,7 @@ function viewCat() {
   const totNow = rows.reduce((a, r) => a + r.now, 0), totAvg = rows.reduce((a, r) => a + r.avg, 0) + incW, totPlan = rows.reduce((a, r) => a + r.plan, 0);
   const max = Math.max(...rows.map(r => Math.max(r.now, r.avg + r.plan)), 1);
   // vaste posten: echte boekingen (verleden) of verwachte (toekomst / rest van deze week)
-  const bankFixed = A.effective(S.txs).filter(t => t.source === 'ing' && t.date >= ws && t.date <= we && (catById(t.category).type === 'vast' || catById(t.category).type === 'inkomen' || t.amount > 0));
+  const bankFixed = A.effective(S.txs).filter(t => (t.source === 'ing' || t.source === 'melding') && t.date >= ws && t.date <= we && (catById(t.category).type === 'vast' || catById(t.category).type === 'inkomen' || t.amount > 0));
   const expFrom = future ? ws : A.addDays(lastBank || t0, 1);
   const expected = !future && !isNow ? [] : A.expectedItems(S.txs, S.settings, t0, expFrom > ws ? expFrom : ws, we);
   const proj = (future || isNow) ? A.projectTo(S.txs, SP(), t0, we) : null;
@@ -403,7 +406,7 @@ function viewCat() {
         : `<div class="stat"><span>Uitgegeven</span><b class="n ${totNow > totAvg ? 'neg' : ''}">${hasData ? eur(totNow) : '–'}</b><span>gemiddeld ${eur(totAvg)}</span></div>`}
       ${proj ? `<div class="stat"><span>Saldo eind van de week</span><b class="n" ${balStyle(proj.amount)}>${eur(proj.amount)}</b><span>verwacht op zo ${fmtShort(we)}</span></div>` : ''}
     </div>
-    ${!future && !hasData ? `<div class="warn">Er zijn nog geen bankgegevens van deze week. Lees een nieuw ING-bestand in om hem te vullen.</div>` : partial ? `<p class="small muted">Bankgegevens tot en met ${fmtShort(lastBank)}.</p>` : ''}
+    ${!future && !hasData ? `<div class="warn">Er zijn nog geen boekingen van deze week. Ze komen binnen via de pushmeldingen of een nieuw ING-bestand.</div>` : partial ? `<p class="small muted">Gegevens tot en met ${fmtShort(lastData)}${lastData > lastBank ? ' (deels via pushmeldingen)' : ''}.</p>` : ''}
     <section class="daycard" style="margin-top:14px"><header><span>Per categorie</span></header>${rows.map(row).join('')}${incRow(incW, 'week')}${future ? `<p class="small muted legend"><i class="exp"></i> verwacht${totPlan ? ' <i class="pl"></i> gepland' : ''} · tik op een regel om aan te passen</p>` : `<p class="small muted legend"><i></i> deze week <s></s> gemiddelde week <i class="over"></i> boven gemiddeld · tik op een regel voor de boekingen</p>`}</section>
     ${planSection(ws, we, lastBank, future || isNow, future ? A.addDays(ws, 5) : t0, cyc)}
     <section class="daycard"><header><span>Vaste lasten en inkomsten</span></header>${fixedList ? `<div class="list">${fixedList}</div>` : '<p class="small muted" style="margin:8px 0 10px">Geen vaste lasten deze week.</p>'}</section>
@@ -417,8 +420,9 @@ function viewMonth() {
   const ms = m + '-01', me = A.addDays(A.addMonths(m, 1) + '-01', -1);
   const isNow = m === cm, future = m > cm;
   const lastBank = S.txs.filter(t => t.source === 'ing' && !t.deleted).map(t => t.date).sort().pop() || '';
-  const hasData = !future && lastBank >= ms;
-  const partial = hasData && lastBank < me;
+  const lastData = lastDataDate();
+  const hasData = !future && lastData >= ms;
+  const partial = hasData && lastData < me;
   const cats = CATEGORIES.filter(c => ['variabel', 'genieten', 'onvoorzien'].includes(c.type));
   const rows = cats.map(c => { const e = A.expectedInMonth(S.txs, t0, m, c.id), pl = future || isNow ? A.plannedIn(S.plans, ms, me, lastBank, c.id) : 0; return { c, now: future ? 0 : A.spentInMonth(S.txs, m, c.id), avg: e.avg, exp: e.amount + pl, plan: pl, peak: (future || isNow) && e.peak }; })
     .filter(r => r.now > 0 || r.avg >= 2000 || r.plan > 0);
@@ -464,7 +468,7 @@ function viewMonth() {
       ${proj ? `<div class="stat"><span>Saldo eind van de maand</span><b class="n" ${balStyle(proj.amount)}>${eur(proj.amount)}</b><span>verwacht op ${fmtShort(me)}</span></div>`
         : endBank ? `<div class="stat"><span>Saldo eind van de maand</span><b class="n ${endBank.amount < 0 ? 'neg' : ''}">${eur(endBank.amount)}</b><span>volgens ING, ${fmtShort(endBank.date)}</span></div>` : ''}
     </div>
-    ${!future && !hasData ? `<div class="warn">Er zijn geen bankgegevens van deze maand.</div>` : partial ? `<p class="small muted">Bankgegevens tot en met ${fmtShort(lastBank)}.</p>` : ''}
+    ${!future && !hasData ? `<div class="warn">Er zijn nog geen boekingen van deze maand.</div>` : partial ? `<p class="small muted">Gegevens tot en met ${fmtShort(lastData)}${lastData > lastBank ? ' (deels via pushmeldingen)' : ''}.</p>` : ''}
     ${peaks.length && totExp - totAvg >= 2500 ? `<div class="warn">${mName[0].toUpperCase() + mName.slice(1)} ${['11', '12'].includes(m.slice(5)) ? 'is meestal duurder dan een gewone maand, door feestdagen en cadeaus' : 'was vorig jaar duidelijk duurder dan een gewone maand'}. Reken op ongeveer ${eur(totExp - totAvg)} extra${peaks.length ? ', vooral bij ' + peaks.slice(0, 3).map(r => r.c.name.toLowerCase()).join(', ') : ''}.</div>` : ''}
     <section class="daycard" style="margin-top:14px"><header><span>Per categorie</span></header>${rows.map(row).join('')}${incRow(incM, 'maand')}${future ? '<p class="small muted" style="margin:4px 0 12px">Gestreept = verwachting, op basis van de laatste 6 maanden en dezelfde maand vorig jaar.</p>' : '<p class="small muted legend"><i></i> deze maand <s></s> gemiddelde maand <i class="over"></i> boven gemiddeld</p>'}</section>
     ${planSection(ms, me, lastBank, future || isNow, future ? m + '-15' : t0, future || isNow ? A.cycleItems(S.txs, t0, future ? ms : (A.addDays(lastBank || t0, 1) > ms ? A.addDays(lastBank || t0, 1) : ms), me, S.plans) : [])}
