@@ -43,7 +43,7 @@ function effective0(txs) {
 export function passPairs(txs, today) {
   return cached(txs, 'pairs' + today, () => {
     const from = addDays(today, -730);
-    const bank = effective(txs).filter(t => t.source === 'ing' && !t.passThrough && !t.oneOff && t.date >= from && !t.roundup);
+    const bank = effective(txs).filter(t => isBank(t) && !t.passThrough && !t.oneOff && t.date >= from && !t.roundup);
     const recKeys = new Set(recurring(txs, today).monthly.map(r => r.key));
     const used = new Set(), out = [];
     const ins = bank.filter(t => t.amount >= 25000 && !recKeys.has('+' + payeeKey(t.name))).sort((a, b) => b.amount - a.amount);
@@ -55,6 +55,12 @@ export function passPairs(txs, today) {
     return out.sort((a, b) => a.in.date < b.in.date ? 1 : -1);
   });
 }
+
+// Echte bankboekingen: uit het ING-bestand of via een ING-pushmelding (de hoofdbron; het bestand is aanvulling).
+// Na een import is een melding gekoppeld (linkedTo) en telt alleen de boeking uit het bestand.
+export const isBank = t => t.source === 'ing' || t.source === 'melding';
+// voor herkenning van vaste posten: meldingen zonder winkelnaam niet groeperen
+const named = t => t.source === 'ing' || !isGenericName(t.name);
 
 // Voor gemiddelden en voorspellingen: zonder boekingen die als eenmalig zijn gemarkeerd
 export const modelTxs = txs => cached(txs, 'model', () => effective(txs).filter(t => !t.oneOff && !t.passThrough));
@@ -93,7 +99,7 @@ export function dayTotals(txs, ws) {
 // anders tellen weken zonder gegevens als "niets uitgegeven"
 export function refDate(txs, today) {
   let last = '';
-  for (const t of txs) if (t.source === 'ing' && !t.deleted && t.date > last) last = t.date;
+  for (const t of txs) if (isBank(t) && !t.deleted && t.date > last) last = t.date;
   if (!last || last >= today) return today;
   return addDays(last, 1);
 }
@@ -131,7 +137,7 @@ export function recurring(txs, today) { return cached(txs, 'rec' + today, () => 
 function recurring0(txs, today) {
   const groups = new Map();
   for (const t of modelTxs(txs)) {
-    if (t.source !== 'ing' || t.roundup) continue;
+    if (!isBank(t) || !named(t) || t.roundup) continue;
     const k = (t.amount < 0 ? '-' : '+') + payeeKey(t.name);
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(t);
@@ -341,7 +347,7 @@ export function alerts(txs, settings, today) {
   for (const t of effective(txs)) if (t.source === 'ing' && t.kind === 'Incasso' && t.amount < 0) {
     const k = payeeKey(t.name); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t);
   }
-  const bankDates = txs.filter(t => t.source === 'ing').map(t => t.date).sort();
+  const bankDates = txs.filter(t => isBank(t) && !t.deleted).map(t => t.date).sort();
   const firstBank = bankDates[0];
   for (const [k, list] of groups) {
     const first = list.map(t => t.date).sort()[0];
@@ -399,7 +405,7 @@ export function alerts(txs, settings, today) {
   // eenmalige uitgaven lopen op: laatste 3 maanden tegenover het gemiddelde van het jaar
   {
     const ref = refDate(txs, today), from3 = addDays(ref, -91), from12 = addDays(ref, -365);
-    const one = effective(txs).filter(t => t.oneOff && !t.passThrough && t.amount < 0 && t.source === 'ing');
+    const one = effective(txs).filter(t => t.oneOff && !t.passThrough && t.amount < 0 && isBank(t));
     const sum = (a, b) => one.filter(t => t.date >= a && t.date < b).reduce((x, t) => x - t.amount, 0);
     const recent = sum(from3, ref) / 3, base = sum(from12, ref) / 12;
     const planned = settings.incidentalMonthly;
@@ -435,7 +441,7 @@ function flowModel0(txs, today, weeks) {
   const fixed = rec.monthly.filter(r => r.active).map(r => ({ ...r, amount: r.expect ?? r.amount }));
   const recKeys = new Set(fixed.map(r => r.key));
   const isRec = t => recKeys.has((t.amount < 0 ? '-' : '+') + payeeKey(t.name));
-  const bank = modelTxs(txs).filter(t => t.source === 'ing');
+  const bank = modelTxs(txs).filter(isBank);
   const first = bank.map(t => t.date).sort()[0];
   const end = weekStart(ref);
   let start = addDays(end, -7 * weeks);
@@ -455,6 +461,7 @@ function flowModel0(txs, today, weeks) {
   const groups = new Map();
   for (const t of bank) {
     if (!months.includes(t.date.slice(0, 7)) || isRec(t) || isDaily(t) || t.roundup) continue;
+    if (!named(t)) { other += t.amount; continue; }
     const k = (t.amount < 0 ? '-' : '+') + payeeKey(t.name);
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(t);
@@ -558,7 +565,7 @@ export function incidental(txs, today, settings = {}) {
   if (settings.incidentalMonthly != null) return { perDay: settings.incidentalMonthly * 12 / 365, perMonth: settings.incidentalMonthly, manual: true, count: 0 };
   return cached(txs, 'inc' + today, () => {
     const ref = refDate(txs, today), from = addDays(ref, -365);
-    const bank = effective(txs).filter(t => t.source === 'ing');
+    const bank = effective(txs).filter(isBank);
     const first = bank.map(t => t.date).sort()[0] || ref;
     const days = Math.max(90, daysBetween(first > from ? first : from, ref));
     const list = bank.filter(t => t.oneOff && !t.passThrough && t.amount < 0 && t.date >= from && t.date < ref);
@@ -572,7 +579,7 @@ export function incidental(txs, today, settings = {}) {
 // Gemiddelde per maand over de laatste `n` volle maanden met bankgegevens
 export function monthlyAverage(txs, today, cat, n = 6) {
   const ref = refDate(txs, today);
-  const first = effective(txs).filter(t => t.source === 'ing').map(t => t.date).sort()[0];
+  const first = effective(txs).filter(isBank).map(t => t.date).sort()[0];
   let months = monthsBack(ref, n + 1).slice(0, n);
   // de eerste maand van het bestand is vaak niet compleet
   if (first) months = months.filter(m => m > first.slice(0, 7) || first.slice(8) === '01');
@@ -599,7 +606,7 @@ const monthDiff = (a, b) => (Number(a.slice(0, 4)) - Number(b.slice(0, 4))) * 12
 export function seasonFactor(txs, month) { return cached(txs, 'sz' + month, () => seasonFactor0(txs, month)); }
 function seasonFactor0(txs, month) {
   const prev = (Number(month.slice(0, 4)) - 1) + month.slice(4);
-  const bank = effective(txs).filter(t => t.source === 'ing');
+  const bank = effective(txs).filter(isBank);
   const have = new Set(bank.map(t => t.date.slice(0, 7)));
   const first = bank.map(t => t.date).sort()[0] || '';
   // de twaalf maanden met gegevens die het dichtst bij die maand liggen
@@ -629,7 +636,7 @@ export function plannedIn(plans, from, to, after = '', cat = null) {
 export function matchPlan(plan, txs) {
   let best = null, score = 1e9;
   for (const t of effective(txs)) {
-    if (t.source !== 'ing' || (t.amount >= 0) !== (plan.amount >= 0)) continue;
+    if (!isBank(t) || (t.amount >= 0) !== (plan.amount >= 0)) continue;
     const d = Math.abs(daysBetween(plan.date, t.date));
     if (d > 4) continue;
     const r = Math.abs(t.amount - plan.amount) / Math.abs(plan.amount);
@@ -645,7 +652,7 @@ export function cycles(txs, today) {
   const ref = refDate(txs, today);
   const g = new Map();
   for (const t of modelTxs(txs)) {
-    if (t.source !== 'ing' || t.amount >= 0 || !isDaily(t)) continue;
+    if (!isBank(t) || !named(t) || t.amount >= 0 || !isDaily(t)) continue;
     const k = payeeKey(t.name); if (!k) continue;
     if (!g.has(k)) g.set(k, []); g.get(k).push(t);
   }

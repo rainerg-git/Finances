@@ -276,7 +276,7 @@ function fixSheet(key, date, auto, name, m = date.slice(0, 7), def = date) {
 
 function txRow(t) {
   const c = catById(t.category);
-  const meta = [t.post ? '<span class="dot"></span>' + esc(t.post) : esc(c.name), whoLabel(t.who) && esc(whoLabel(t.who)), t.bookDate && t.date !== t.bookDate ? 'betaald ' + fmtShort(t.date) : '', t.source === 'manual' ? (t.cash ? 'contant' : 'zelf ingevoerd') : t.source === 'melding' ? 'pushmelding' + (t.time ? ' ' + esc(t.time) : '') : '', t.passThrough ? 'doorgeboekt' : t.oneOff ? 'eenmalig' : '', !t.sure && t.source === 'ing' ? '<span class="acc">nog indelen</span>' : ''].filter(Boolean).join(' · ');
+  const meta = [t.post ? '<span class="dot"></span>' + esc(t.post) : esc(c.name), whoLabel(t.who) && esc(whoLabel(t.who)), t.bookDate && t.date !== t.bookDate ? 'betaald ' + fmtShort(t.date) : '', t.source === 'manual' ? (t.cash ? 'contant' : 'zelf ingevoerd') : t.source === 'melding' ? 'pushmelding' + (t.time ? ' ' + esc(t.time) : '') : '', t.passThrough ? 'doorgeboekt' : t.oneOff ? 'eenmalig' : '', !t.sure && A.isBank(t) ? '<span class="acc">nog indelen</span>' : ''].filter(Boolean).join(' · ');
   return `<button class="row" data-act="edit" data-id="${esc(t.id)}"><span class="l"><span class="t">${esc(t.label || nice(t.name) || c.name)}</span><em>${meta}</em></span><span class="n ${t.amount > 0 ? 'pos' : ''}">${signed(t.amount)}</span></button>`;
 }
 
@@ -308,7 +308,7 @@ const intro = t => `<p class="intro">${t}</p>`;
 const SOURCES = { ing: 'ING-bestand', zelf: 'zelf ingevuld', melding: 'pushmelding' };
 const fmtAt = iso => { const x = new Date(iso); return `${DAYS[(x.getDay() + 6) % 7]} ${x.getDate()} ${MONTHS[x.getMonth()]} ${String(x.getHours()).padStart(2, '0')}:${String(x.getMinutes()).padStart(2, '0')}`; };
 function updatedLine(bal) {
-  if (!bal) return 'Lees een ING-bestand in of vul het saldo zelf in.';
+  if (!bal) return 'Vul het saldo één keer zelf in; daarna rekent de app door met de pushmeldingen.';
   const at = bal.from === 'zelf' ? S.settings.balanceOverride?.at : bal.from === 'ing' ? S.settings.lastImport?.at : bal.at;
   const src = bal.from === 'ing' ? `uit ING-bestand, boekingen t/m ${fmtShort(bal.date)}` : bal.from === 'zelf' ? 'zelf ingevuld' : 'via ' + (SOURCES[bal.from] || bal.from);
   return `${at ? `Bijgewerkt ${fmtAt(at)}` : `Saldo van ${fmtShort(bal.date)}`}<br>${src}`;
@@ -334,8 +334,7 @@ function viewWeek() {
   if (!S.txs.length) return emptyState();
   const t0 = today();
   const bal = A.latestBalance(S.txs, S.settings);
-  const bankDates = S.txs.filter(t => t.source === 'ing' && !t.deleted).map(t => t.bookDate || t.date).sort();
-  const lastBank = bankDates[bankDates.length - 1] || null;
+  const lastBank = lastDataDate() || null;
   const stale = !!bal && bal.date < A.addDays(t0, -7);
   const weekEnd = A.addDays(A.weekStart(t0), 6);
   const d = A.toDate(t0), monthEnd = A.iso(new Date(d.getFullYear(), d.getMonth() + 1, 0, 12));
@@ -352,7 +351,7 @@ function viewWeek() {
     <div class="muted">Betaalrekening</div>
     <div class="saldo n" ${bal ? `style="color:${balHsl(bal.amount)};text-shadow:0 0 28px ${balHsl(bal.amount, .35)}"` : ''}>${bal ? eur(bal.amount, true) : '–'}</div>
     <div class="small muted upd">${updatedLine(bal)} · <button class="link" data-act="saldo" style="padding:0;min-height:0;font-size:13px">${bal ? 'aanpassen' : 'saldo invullen'}</button></div>
-    ${stale ? `<div class="warn">Je gegevens lopen tot <b>${fmtShort(lastBank || bal.date)}</b>. Lees een nieuw ING-bestand in tot vandaag, of vul het saldo van vandaag in.<div class="chips" style="margin-top:10px;justify-content:center"><button class="btn small" data-act="sub" data-sub="import">Nieuw bestand inlezen</button><button class="btn small ghost" data-act="saldo">Saldo invullen</button></div></div>` : ''}
+    ${stale ? `<div class="warn">Al een week geen nieuwe pushmeldingen (laatste: <b>${fmtShort(lastBank || bal.date)}</b>). Staat Tasker nog aan? Stond je telefoon uit, lees dan een ING-bestand in of vul het saldo van vandaag in.<div class="chips" style="margin-top:10px;justify-content:center"><button class="btn small" data-act="sub" data-sub="import">Nieuw bestand inlezen</button><button class="btn small ghost" data-act="saldo">Saldo invullen</button></div></div>` : ''}
     ${pw && pm ? `<div class="stats progn">${prog('Eind van de week', weekEnd, pw)}${prog('Eind van de maand', monthEnd, pm)}</div>` : ''}
     ${al.length ? `<button class="link" data-act="tab" data-tab="inzicht" style="margin-top:6px">${al.length} ${al.length === 1 ? 'melding' : 'meldingen'} bekijken ›</button>` : ''}
   </div>
@@ -364,7 +363,7 @@ function viewCat() {
   if (!S.txs.length) return emptyState();
   const t0 = today(), cw = A.weekStart(t0), ws = S.ws, we = A.addDays(ws, 6);
   const isNow = ws === cw, future = ws > cw;
-  const lastBank = S.txs.filter(t => t.source === 'ing' && !t.deleted).map(t => t.date).sort().pop() || '';
+  const lastBank = lastDataDate();
   const lastData = lastDataDate();
   const hasData = !future && lastData >= ws;
   const partial = hasData && lastData < we;
@@ -419,7 +418,7 @@ function viewMonth() {
   const t0 = today(), cm = t0.slice(0, 7), m = S.mo || cm;
   const ms = m + '-01', me = A.addDays(A.addMonths(m, 1) + '-01', -1);
   const isNow = m === cm, future = m > cm;
-  const lastBank = S.txs.filter(t => t.source === 'ing' && !t.deleted).map(t => t.date).sort().pop() || '';
+  const lastBank = lastDataDate();
   const lastData = lastDataDate();
   const hasData = !future && lastData >= ms;
   const partial = hasData && lastData < me;
@@ -430,7 +429,7 @@ function viewMonth() {
   const incM = future ? A.incidental(S.txs, t0, S.settings).perMonth : 0;
   const totNow = rows.reduce((a, r) => a + r.now, 0), totAvg = rows.reduce((a, r) => a + r.avg, 0) + incM, totExp = rows.reduce((a, r) => a + r.exp, 0) + incM;
   const max = Math.max(...rows.map(r => Math.max(r.now, r.avg, r.exp)), 1);
-  const bankFixed = A.effective(S.txs).filter(t => t.source === 'ing' && t.date >= ms && t.date <= me && (catById(t.category).type === 'vast' || catById(t.category).type === 'inkomen' || t.amount > 0));
+  const bankFixed = A.effective(S.txs).filter(t => A.isBank(t) && t.date >= ms && t.date <= me && (catById(t.category).type === 'vast' || catById(t.category).type === 'inkomen' || t.amount > 0));
   const expFrom = future ? ms : A.addDays(lastBank || t0, 1);
   const expected = !future && !isNow ? [] : A.expectedItems(S.txs, S.settings, t0, expFrom > ms ? expFrom : ms, me);
   const proj = (future || isNow) ? A.projectTo(S.txs, SP(), t0, me) : null;
@@ -500,7 +499,7 @@ function monthFig(m, lastBank, t0) {
   const expOut = expected.filter(e => e.amount < 0 && notSave(e)).reduce((a, e) => a - e.amount, 0);
   const inc = future ? expIn : sum.income + (isNow ? expIn : 0);
   const out = future ? expOut + totExp : sum.expense + (isNow ? expOut + Math.max(0, totExp - totNow) : 0);
-  const bankFixed = A.effective(S.txs).filter(t => t.source === 'ing' && t.date >= ms && t.date <= me && notSave(t) && (catById(t.category).type === 'vast' || t.amount > 0));
+  const bankFixed = A.effective(S.txs).filter(t => A.isBank(t) && t.date >= ms && t.date <= me && notSave(t) && (catById(t.category).type === 'vast' || t.amount > 0));
   return { m, inc, out, cats, fixed: [...bankFixed, ...expected.filter(notSave)], future, isNow };
 }
 
@@ -508,13 +507,13 @@ function viewYear() {
   if (!S.txs.length) return emptyState();
   const t0 = today(), cy = Number(t0.slice(0, 4)), y = S.yr || cy;
   const isNow = y === cy, future = y > cy;
-  const lastBank = S.txs.filter(t => t.source === 'ing' && !t.deleted).map(t => t.date).sort().pop() || '';
+  const lastBank = lastDataDate();
   const months = Array.from({ length: 12 }, (_, i) => y + '-' + String(i + 1).padStart(2, '0'));
   const figs = months.map(m => monthFig(m, lastBank, t0));
   const inc = figs.reduce((a, f) => a + f.inc, 0), out = figs.reduce((a, f) => a + f.out, 0);
   const pre = future || isNow ? '± ' : '';
   // per categorie: dit jaar tegenover vorig jaar (als dat er helemaal is) of de verwachting voor het hele jaar
-  const firstBank = S.txs.filter(t => t.source === 'ing' && !t.deleted).map(t => t.date).sort()[0] || '';
+  const firstBank = S.txs.filter(t => A.isBank(t) && !t.deleted).map(t => t.date).sort()[0] || '';
   const prevFull = firstBank && firstBank <= (y - 1) + '-01-15';
   const prevSpent = id => Array.from({ length: 12 }, (_, i) => A.spentInMonth(S.txs, (y - 1) + '-' + String(i + 1).padStart(2, '0'), id)).reduce((a, b) => a + b, 0);
   const rows = DAILY_CATS().map(c => {
@@ -535,7 +534,7 @@ function viewYear() {
   const bars = `<div class="ybars">${figs.map((f, i) => `<div class="yb ${f.future || f.isNow ? 'exp' : ''} ${f.isNow ? 'now' : ''}"><div class="col"><i style="height:${f.out / mmax * 100}%"></i>${f.inc ? `<s style="bottom:${f.inc / mmax * 100}%"></s>` : ''}</div><span>${MONTHS[i][0]}</span></div>`).join('')}</div>`;
   // vaste lasten en inkomsten, per naam opgeteld
   const g = new Map();
-  for (const f of figs) for (const t of f.fixed) { const k = (t.amount < 0 ? '-' : '+') + (payeeKey(t.name) || t.name); const x = g.get(k) || { name: t.name, amount: 0, n: 0, exp: 0 }; x.amount += t.amount; x.n++; if (f.future || t.source !== 'ing') x.exp++; g.set(k, x); }
+  for (const f of figs) for (const t of f.fixed) { const k = (t.amount < 0 ? '-' : '+') + (payeeKey(t.name) || t.name); const x = g.get(k) || { name: t.name, amount: 0, n: 0, exp: 0 }; x.amount += t.amount; x.n++; if (f.future || !A.isBank(t)) x.exp++; g.set(k, x); }
   const fixed = [...g.values()].sort((a, b) => (b.amount > 0) - (a.amount > 0) || Math.abs(b.amount) - Math.abs(a.amount));
   const fIn = fixed.filter(x => x.amount > 0).reduce((a, x) => a + x.amount, 0), fOut = fixed.filter(x => x.amount < 0).reduce((a, x) => a + x.amount, 0);
   const fixedRow = x => `<div class="row"><span class="l"><span class="t">${esc(nice(x.name))}</span><em>${x.n}× ${x.exp === x.n ? '· verwacht' : x.exp ? `· waarvan ${x.exp} verwacht` : ''}</em></span><span class="n ${x.amount > 0 ? 'pos' : ''}">${signed(x.amount)}</span></div>`;
@@ -573,7 +572,7 @@ function viewInsight() {
   // laatste 3 volle maanden met gegevens
   const months = A.monthsBack(ref, 4).slice(0, 3);
   const from = months[0] + '-01', to = A.addDays(A.addMonths(months[2], 1) + '-01', -1);
-  const spend = A.effective(S.txs).filter(t => t.source === 'ing' && t.amount < 0 && t.date >= from && t.date <= to && !['sparen', 'intern'].includes(catById(t.category).type));
+  const spend = A.effective(S.txs).filter(t => A.isBank(t) && t.amount < 0 && t.date >= from && t.date <= to && !['sparen', 'intern'].includes(catById(t.category).type));
   // waar gaat het geld heen: per categorie, gemiddeld per maand
   const byCat = {};
   for (const t of spend) byCat[t.category] = (byCat[t.category] || 0) - t.amount;
@@ -790,7 +789,7 @@ function viewList() {
   if (S.filter === 'indelen') {
     // groeperen per naam: één keer indelen voor allemaal
     const g = new Map();
-    for (const t of txs.filter(t => !t.sure && t.source === 'ing')) { const k = payeeKey(t.name) || t.name; if (!g.has(k)) g.set(k, []); g.get(k).push(t); }
+    for (const t of txs.filter(t => !t.sure && A.isBank(t))) { const k = payeeKey(t.name) || t.name; if (!g.has(k)) g.set(k, []); g.get(k).push(t); }
     for (const l of g.values()) l.sort((a, b) => a.date < b.date ? 1 : -1);
     const groups = [...g.entries()].sort((a, b) => b[1].length - a[1].length);
     return listHead(months) + `<div class="card"><p class="small muted" style="margin-top:0">${groups.length === 1 ? '1 naam' : groups.length + ' namen'} nog niet ingedeeld. Kies een categorie, dan gaan alle boekingen van die naam (ook toekomstige) vanzelf.</p>
@@ -870,7 +869,7 @@ function viewSearch() {
 }
 
 function listHead(months) {
-  const unsure = visible().filter(t => !t.sure && t.source === 'ing').length;
+  const unsure = visible().filter(t => !t.sure && A.isBank(t)).length;
   return `<div class="top"><h1>Lijst</h1><div class="chips"><button class="iconbtn" data-act="search" aria-label="Zoeken">${SEARCH_SVG}</button><select id="month" style="width:auto">${months.map(m => `<option value="${m}" ${m === S.month ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</select></div></div>
   ${intro('Alle boekingen per maand. Tik op een boeking om de categorie of persoon te veranderen.')}
   <div class="field"><input id="q" type="search" placeholder="Zoeken op naam, post of categorie" value="${esc(S.q)}"></div>
@@ -937,7 +936,7 @@ function viewHistory() {
 function viewMore() {
   if (S.sub) return SUBS[S.sub]();
   const li = S.settings.lastImport;
-  const unsure = visible().filter(t => !t.sure && t.source === 'ing').length;
+  const unsure = visible().filter(t => !t.sure && A.isBank(t)).length;
   const goals = (S.settings.goals || []).length, pots = Object.values(S.settings.budgets || {}).filter(v => v > 0).length;
   const demo = S.txs.some(t => t.demo && !t.deleted);
   const groups = [
@@ -1087,14 +1086,14 @@ function editSheet(id) {
   const t = S.txs.find(x => x.id === id); if (!t) return;
   const linked = t.fromManual ? S.txs.find(x => x.id === t.fromManual) : null;
   openSheet(`<div class="hd"><h2 style="margin:0">${esc(t.label || nice(t.name))}</h2><button class="iconbtn" data-act="close" aria-label="Sluiten">×</button></div>
-  <p class="muted" style="margin-top:0"><span class="n ${t.amount > 0 ? 'pos' : ''}" style="font-size:22px;color:var(--ink)">${signed(t.amount)}</span><br>${fmtDay(t.date)}${t.time ? ' · ' + esc(t.time) : ''} · ${t.source === 'ing' ? 'ING' + (t.kind ? ' · ' + esc(t.kind) : '') : 'zelf ingevoerd'}${linked ? ' · gekoppeld aan jullie eigen invoer' : ''}</p>
+  <p class="muted" style="margin-top:0"><span class="n ${t.amount > 0 ? 'pos' : ''}" style="font-size:22px;color:var(--ink)">${signed(t.amount)}</span><br>${fmtDay(t.date)}${t.time ? ' · ' + esc(t.time) : ''} · ${t.source === 'ing' ? 'ING' + (t.kind ? ' · ' + esc(t.kind) : '') : t.source === 'melding' ? 'pushmelding' : 'zelf ingevoerd'}${linked ? ' · gekoppeld aan jullie eigen invoer' : ''}</p>
   ${t.notes ? `<details style="margin-bottom:12px"><summary class="small muted">Mededelingen van de bank</summary><p class="small muted" style="overflow-wrap:anywhere">${esc(t.notes)}</p></details>` : ''}
   <form id="editF">
     <div class="field"><label for="x_name">Naam</label><input id="x_name" value="${esc(t.label || nice(t.name))}" placeholder="${esc(t.name)}"></div>
     ${A.isGenericName(t.name) ? '<p class="small muted" style="margin:-4px 0 12px">De ING-melding noemde geen winkel. Een naam hier geldt alleen voor deze boeking; de echte naam komt met het ING-bestand.</p>' : `<label class="small" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px"><input type="checkbox" id="x_alias" style="width:auto" checked> Altijd zo noemen, ook eerdere en nieuwe boekingen van “${esc(nameKey(t.name))}”</label>`}
     ${catPicker('x_cat', 'Categorie', t.category)}
-    ${t.source === 'ing' ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px"><input type="checkbox" id="x_rule" style="width:auto" checked> Alles van “${esc(payeeKey(t.name) || t.name)}” zo indelen</label>` : ''}
-    ${t.source === 'ing' && t.notes ? `<div class="field" style="margin-top:-6px"><label for="x_text" class="small">Alleen als de omschrijving dit woord bevat (mag leeg)</label><input id="x_text" placeholder="bijvoorbeeld creditcard" value="${esc(S.settings.rules?.find(r => r.text && r.match === (payeeKey(t.name) || t.name.toLowerCase()) && r.category === t.category && (t.notes || '').toLowerCase().includes(r.text))?.text || '')}"></div>` : ''}
+    ${A.isBank(t) && !A.isGenericName(t.name) ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px"><input type="checkbox" id="x_rule" style="width:auto" checked> Alles van “${esc(payeeKey(t.name) || t.name)}” zo indelen</label>` : ''}
+    ${A.isBank(t) && t.notes ? `<div class="field" style="margin-top:-6px"><label for="x_text" class="small">Alleen als de omschrijving dit woord bevat (mag leeg)</label><input id="x_text" placeholder="bijvoorbeeld creditcard" value="${esc(S.settings.rules?.find(r => r.text && r.match === (payeeKey(t.name) || t.name.toLowerCase()) && r.category === t.category && (t.notes || '').toLowerCase().includes(r.text))?.text || '')}"></div>` : ''}
     <div class="field"><label for="x_who">Wie</label><select id="x_who"><option value="">onbekend</option>${[0, 1, 'samen'].map(w => `<option value="${w}" ${String(w) === String(t.who) ? 'selected' : ''}>${esc(whoLabel(w))}</option>`).join('')}</select></div>
     <div class="field"><label for="x_count">Meetellen in voorspellingen</label><select id="x_count">
       <option value="">Normaal</option>
@@ -1132,7 +1131,7 @@ function editSheet(id) {
       const rules = [{ match: key, category: cat, ...(text ? { text } : {}) }, ...(S.settings.rules || []).filter(r => !(r.match === key && (r.text || '') === text))];
       // alle boekingen van deze naam opnieuw indelen volgens de regels (omschrijving gaat voor)
       for (const o of S.txs) {
-        if (o.id === t.id || o.source !== 'ing' || o.deleted || (payeeKey(o.name) || o.name.toLowerCase()) !== key) continue;
+        if (o.id === t.id || !A.isBank(o) || o.deleted || (payeeKey(o.name) || o.name.toLowerCase()) !== key) continue;
         const r = ruleFor(o, rules);
         if (r && r.category !== o.category && (!o.manualCat || r === rules[0])) upd.push({ ...o, category: r.category, sure: true, manualCat: false });
       }
@@ -1147,7 +1146,7 @@ function editSheet(id) {
 }
 
 function groupSheet(key) {
-  const list = visible().filter(t => !t.sure && t.source === 'ing' && (payeeKey(t.name) || t.name) === key);
+  const list = visible().filter(t => !t.sure && A.isBank(t) && (payeeKey(t.name) || t.name) === key);
   if (!list.length) return;
   openSheet(`<div class="hd"><h2 style="margin:0">${esc(list[0].name)}</h2><button class="iconbtn" data-act="close" aria-label="Sluiten">×</button></div>
   <p class="muted" style="margin-top:0">${list.length} boekingen, samen <span class="n">${signed(list.reduce((a, t) => a + t.amount, 0))}</span>. Kies een categorie voor allemaal, ook voor toekomstige.</p>
@@ -1427,7 +1426,7 @@ document.addEventListener('click', async e => {
   if (a === 'undismiss') return saveSettings({ dismissed: [] });
   if (a === 'groupSet') {
     const key = el.dataset.key, cat = el.dataset.cat;
-    const upd = visible().filter(t => t.source === 'ing' && (payeeKey(t.name) || t.name) === key).map(t => ({ ...t, category: cat, sure: true }));
+    const upd = visible().filter(t => A.isBank(t) && (payeeKey(t.name) || t.name) === key).map(t => ({ ...t, category: cat, sure: true }));
     const rules = [{ match: key, category: cat }, ...(S.settings.rules || []).filter(r => r.match !== key)];
     S.settings = { ...S.settings, rules };
     await store.put([...upd, S.settings]); closeSheet(); toast(`${upd.length} boekingen ingedeeld`); return;
