@@ -276,7 +276,7 @@ function fixSheet(key, date, auto, name, m = date.slice(0, 7), def = date) {
 
 function txRow(t) {
   const c = catById(t.category);
-  const meta = [t.post ? '<span class="dot"></span>' + esc(t.post) : esc(c.name), whoLabel(t.who) && esc(whoLabel(t.who)), t.bookDate && t.date !== t.bookDate ? 'betaald ' + fmtShort(t.date) : '', t.source === 'manual' ? (t.cash ? 'contant' : 'zelf ingevoerd') : t.source === 'melding' ? 'via pushmelding' : '', t.passThrough ? 'doorgeboekt' : t.oneOff ? 'eenmalig' : '', !t.sure && t.source === 'ing' ? '<span class="acc">nog indelen</span>' : ''].filter(Boolean).join(' · ');
+  const meta = [t.post ? '<span class="dot"></span>' + esc(t.post) : esc(c.name), whoLabel(t.who) && esc(whoLabel(t.who)), t.bookDate && t.date !== t.bookDate ? 'betaald ' + fmtShort(t.date) : '', t.source === 'manual' ? (t.cash ? 'contant' : 'zelf ingevoerd') : t.source === 'melding' ? 'pushmelding' + (t.time ? ' ' + esc(t.time) : '') : '', t.passThrough ? 'doorgeboekt' : t.oneOff ? 'eenmalig' : '', !t.sure && t.source === 'ing' ? '<span class="acc">nog indelen</span>' : ''].filter(Boolean).join(' · ');
   return `<button class="row" data-act="edit" data-id="${esc(t.id)}"><span class="l"><span class="t">${esc(t.label || nice(t.name) || c.name)}</span><em>${meta}</em></span><span class="n ${t.amount > 0 ? 'pos' : ''}">${signed(t.amount)}</span></button>`;
 }
 
@@ -342,7 +342,7 @@ function viewWeek() {
   const al = activeAlerts();
   // zoals in de ING-app: per boekdatum (een pinbetaling van gisteravond kan vandaag geboekt zijn)
   const bd = t => t.bookDate || t.date;
-  const all = visible().filter(t => t.source === 'ing' || t.source === 'melding').sort((x, y) => bd(x) < bd(y) ? 1 : bd(x) > bd(y) ? -1 : (x.seq ?? 0) - (y.seq ?? 0));
+  const all = visible().filter(t => t.source === 'ing' || t.source === 'melding').sort((x, y) => bd(x) < bd(y) ? 1 : bd(x) > bd(y) ? -1 : within(x, y));
   const lim = S.limit || 60;
   const list = dayCards(all.slice(0, lim), true);
   const prog = (label, date, p) => { const x = A.toDate(date); return `<div class="stat"><span>${label}</span><b class="n" ${balStyle(p.amount)}>${eur(p.amount)}</b><span>verwacht op ${DAYS[(x.getDay() + 6) % 7]} ${fmtShort(date)}</span></div>`; };
@@ -599,6 +599,9 @@ function viewInsight() {
   <button class="btn ghost wide" data-act="sub" data-sub="ai" style="margin-top:4px">Vraag Claude om advies (maandoverzicht zonder namen)</button>`;
 }
 
+// binnen een dag: nieuwste pushmeldingen bovenaan (op tijd), daarna de bankboekingen in ING-volgorde
+const within = (x, y) => (x.source === 'melding') !== (y.source === 'melding') ? (x.source === 'melding' ? -1 : 1) : x.source === 'melding' ? ((y.at || '') < (x.at || '') ? -1 : (y.at || '') > (x.at || '') ? 1 : 0) : (x.seq ?? 0) - (y.seq ?? 0);
+
 // ---------- geplande uitgaven ----------
 function planSection(from, to, lastBank, canAdd, defDate, cyc = []) {
   const list = (S.plans || []).filter(p => p.date >= from && p.date <= to).sort((a, b) => a.date < b.date ? -1 : 1);
@@ -792,7 +795,7 @@ function viewList() {
   if (S.filter === 'zelf') txs = txs.filter(t => t.source === 'manual');
   if (q) txs = txs.filter(t => (t.name + ' ' + nice(t.name) + ' ' + (t.label || '') + ' ' + (t.post || '') + ' ' + (t.note || '') + ' ' + catById(t.category).name).toLowerCase().includes(q));
   else txs = txs.filter(t => t.date.slice(0, 7) === S.month);
-  txs.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (a.seq ?? 0) - (b.seq ?? 0));
+  txs.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : within(a, b));
   const sum = txs.reduce((a, t) => a + t.amount, 0);
   const html = dayCards(txs.slice(0, 400));
   return listHead(months) + `<div class="days"><p class="small muted" style="margin:0 0 10px">${txs.length} ${txs.length === 1 ? 'boeking' : 'boekingen'} · saldo <span class="n">${signed(sum)}</span></p>${html || '<p class="muted">Niets gevonden.</p>'}</div>`;
@@ -844,7 +847,7 @@ function viewSearch() {
     }
     return true;
   });
-  res.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (a.seq ?? 0) - (b.seq ?? 0));
+  res.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : within(a, b));
   const out = res.filter(t => t.amount < 0).reduce((a, t) => a - t.amount, 0), inn = res.filter(t => t.amount > 0).reduce((a, t) => a + t.amount, 0);
   const sel = (id, opts, v) => `<select id="${id}" class="fsel ${v !== '' && v != null ? 'on' : ''}">${opts.map(([k, l]) => `<option value="${k}" ${String(k) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   const p = people();
