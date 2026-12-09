@@ -276,7 +276,7 @@ function fixSheet(key, date, auto, name, m = date.slice(0, 7), def = date) {
 
 function txRow(t) {
   const c = catById(t.category);
-  const meta = [t.post ? '<span class="dot"></span>' + esc(t.post) : esc(c.name), whoLabel(t.who) && esc(whoLabel(t.who)), t.bookDate && t.date !== t.bookDate ? 'betaald ' + fmtShort(t.date) : '', t.source === 'manual' ? (t.cash ? 'contant' : 'zelf ingevoerd') : t.source === 'melding' ? 'pushmelding' + (t.time ? ' ' + esc(t.time) : '') : '', t.passThrough ? 'doorgeboekt' : t.oneOff ? 'eenmalig' : '', !t.sure && A.isBank(t) ? '<span class="acc">nog indelen</span>' : ''].filter(Boolean).join(' · ');
+  const meta = [t.post ? '<span class="dot"></span>' + esc(t.post) : esc(c.name), whoLabel(t.who) && esc(whoLabel(t.who)), t.bookDate && t.date !== t.bookDate ? 'betaald ' + fmtShort(t.date) : '', t.source === 'manual' ? (t.cash ? 'contant' : 'zelf ingevoerd') : t.source === 'melding' ? (t.added ? 'zelf toegevoegd' : 'pushmelding' + (t.time ? ' ' + esc(t.time) : '')) : '', t.passThrough ? 'doorgeboekt' : t.oneOff ? 'eenmalig' : '', !t.sure && A.isBank(t) ? '<span class="acc">nog indelen</span>' : ''].filter(Boolean).join(' · ');
   return `<button class="row" data-act="edit" data-id="${esc(t.id)}"><span class="l"><span class="t">${esc(t.label || nice(t.name) || c.name)}</span><em>${meta}</em></span><span class="n ${t.amount > 0 ? 'pos' : ''}">${signed(t.amount)}</span></button>`;
 }
 
@@ -355,7 +355,7 @@ function viewWeek() {
     ${pw && pm ? `<div class="stats progn">${prog('Eind van de week', weekEnd, pw)}${prog('Eind van de maand', monthEnd, pm)}</div>` : ''}
     ${al.length ? `<button class="link" data-act="tab" data-tab="inzicht" style="margin-top:6px">${al.length} ${al.length === 1 ? 'melding' : 'meldingen'} bekijken ›</button>` : ''}
   </div>
-  <div class="days"><h2>Bij- en afschrijvingen</h2>${all.length ? `${list}${all.length > lim ? '<button class="btn ghost wide" data-act="more">Meer laden</button>' : ''}` : '<p class="muted">Nog niets.</p>'}</div>`;
+  <div class="days"><h2>Bij- en afschrijvingen</h2>${all.length ? `${list}${all.length > lim ? '<button class="btn ghost wide" data-act="more">Meer laden</button>' : ''}` : '<p class="muted">Nog niets.</p>'}<button class="link" data-act="miss" style="display:block;margin:14px auto 0">Boeking gemist? Zelf toevoegen</button></div>`;
 }
 
 // ---------- Scherm 2 · Week: per categorie deze week tegen het weekgemiddelde ----------
@@ -1086,7 +1086,7 @@ function editSheet(id) {
   const t = S.txs.find(x => x.id === id); if (!t) return;
   const linked = t.fromManual ? S.txs.find(x => x.id === t.fromManual) : null;
   openSheet(`<div class="hd"><h2 style="margin:0">${esc(t.label || nice(t.name))}</h2><button class="iconbtn" data-act="close" aria-label="Sluiten">×</button></div>
-  <p class="muted" style="margin-top:0"><span class="n ${t.amount > 0 ? 'pos' : ''}" style="font-size:22px;color:var(--ink)">${signed(t.amount)}</span><br>${fmtDay(t.date)}${t.time ? ' · ' + esc(t.time) : ''} · ${t.source === 'ing' ? 'ING' + (t.kind ? ' · ' + esc(t.kind) : '') : t.source === 'melding' ? 'pushmelding' : 'zelf ingevoerd'}${linked ? ' · gekoppeld aan jullie eigen invoer' : ''}</p>
+  <p class="muted" style="margin-top:0"><span class="n ${t.amount > 0 ? 'pos' : ''}" style="font-size:22px;color:var(--ink)">${signed(t.amount)}</span><br>${fmtDay(t.date)}${t.time ? ' · ' + esc(t.time) : ''} · ${t.source === 'ing' ? 'ING' + (t.kind ? ' · ' + esc(t.kind) : '') : t.source === 'melding' ? (t.added ? 'zelf toegevoegd' : 'pushmelding') : 'zelf ingevoerd'}${linked ? ' · gekoppeld aan jullie eigen invoer' : ''}</p>
   ${t.notes ? `<details style="margin-bottom:12px"><summary class="small muted">Mededelingen van de bank</summary><p class="small muted" style="overflow-wrap:anywhere">${esc(t.notes)}</p></details>` : ''}
   <form id="editF">
     <div class="field"><label for="x_name">Naam</label><input id="x_name" value="${esc(t.label || nice(t.name))}" placeholder="${esc(t.name)}"></div>
@@ -1100,7 +1100,7 @@ function editSheet(id) {
       <option value="once" ${t.oneOff && !t.passThrough ? 'selected' : ''}>Eenmalig: niet in gemiddelden, wel gespreid in de verwachting</option>
       <option value="pass" ${t.passThrough ? 'selected' : ''}>Doorgeboekt: telt nergens mee in voorspellingen</option></select></div>
     <div class="field"><label for="x_note">Notitie</label><input id="x_note" value="${esc(t.note || '')}"></div>
-    <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn">Opslaan</button>${t.source === 'manual' ? '<button type="button" class="btn danger" data-act="delTx">Verwijderen</button>' : ''}</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn">Opslaan</button>${t.source === 'manual' || t.added ? '<button type="button" class="btn danger" data-act="delTx">Verwijderen</button>' : ''}</div>
   </form>`);
   wireCatPicker('x_cat');
   $('#editF').addEventListener('submit', async e => {
@@ -1165,6 +1165,32 @@ function saldoSheet() {
     if (!Number.isFinite(v)) return toast('Vul een bedrag in');
     S.settings = { ...S.settings, balanceOverride: { amount: v, date: today(), at: new Date().toISOString() } };
     await store.put(S.settings); closeSheet(); toast('Saldo opgeslagen');
+  };
+}
+
+// Pushmelding gemist (Niet storen, telefoon uit): de boeking zelf toevoegen zoals in de ING-app.
+// Telt als bankboeking en in het saldo; bij een later ING-bestand wordt hij gekoppeld, dus nooit dubbel.
+function missSheet() {
+  openSheet(`<div class="hd"><h2 style="margin:0">Gemiste boeking toevoegen</h2><button class="iconbtn" data-act="close" aria-label="Sluiten">×</button></div>
+  <p class="muted" style="margin-top:0">Staat er in de ING-app een boeking die hier ontbreekt? Neem hem over. Hij telt mee in het saldo en de overzichten, net als een pushmelding.</p>
+  <form id="missF"><div class="chips" id="m_dir" style="margin-bottom:10px"><button type="button" class="chip on" data-dir="out">Afschrijving</button><button type="button" class="chip" data-dir="in">Bijschrijving</button></div>
+  <input class="amount" id="m_amount" inputmode="decimal" placeholder="€ 0,00" required>
+  <div class="field"><label for="m_name">Naam zoals in de ING-app</label><input id="m_name" placeholder="bijvoorbeeld Albert Heijn" required></div>
+  <div class="field"><label for="m_date">Datum</label><input id="m_date" type="date" value="${today()}" max="${today()}" required></div>
+  <button class="btn wide">Toevoegen</button></form>`);
+  let inc = false;
+  $('#m_dir').onclick = e => { const b = e.target.closest('[data-dir]'); if (!b) return; inc = b.dataset.dir === 'in'; $('#m_dir').querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); };
+  $('#missF').onsubmit = async e => {
+    e.preventDefault();
+    const v = parseEuro($('#m_amount').value), name = $('#m_name').value.trim(), date = $('#m_date').value;
+    if (!Number.isFinite(v) || !v) return toast('Vul een bedrag in');
+    if (!name || !date) return;
+    const now = new Date();
+    // vandaag: nu (telt mee bovenop het laatst bekende saldo); eerdere dag: midden op die dag
+    const at = date === today() ? now.toISOString() : new Date(date + 'T12:00').toISOString();
+    const doc = { id: 'tx_melding_' + uid(), source: 'melding', added: true, date, time: date === today() ? now.toTimeString().slice(0, 5) : '', at, name, notes: 'zelf toegevoegd ' + now.toISOString(), amount: inc ? Math.abs(v) : -Math.abs(v), balance: null, kind: 'Zelf toegevoegd', nameFixed: 4 };
+    await store.put({ ...doc, ...categorize(doc, S.settings.rules) });
+    closeSheet(); toast(`Toegevoegd: ${signed(doc.amount)} ${name}`);
   };
 }
 
@@ -1365,6 +1391,7 @@ document.addEventListener('click', async e => {
   if (a === 'close') return closeSheet();
   if (a === 'more') { S.limit = (S.limit || 60) + 100; return render(); }
   if (a === 'saldo') return saldoSheet();
+  if (a === 'miss') return missSheet();
   if (a === 'saldoDel') { const { balanceOverride, ...rest } = S.settings; void balanceOverride; S.settings = { ...rest, balanceOverride: null }; await store.put(S.settings); closeSheet(); return; }
   if (a === 'details') { S.details = !S.details; try { localStorage.setItem('details', S.details ? '1' : ''); } catch {} return render(); }
   if (a === 'startNext') { S.start = (S.start || 1) + 1; S.importResult = ''; return render(); }
