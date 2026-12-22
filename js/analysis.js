@@ -211,13 +211,27 @@ export function latestBalance(txs, settings = {}) {
   }
   const o = settings.balanceOverride;
   if (o && (!base || o.date >= base.date)) base = { amount: o.amount, date: o.date, from: 'zelf', bankDate: base?.bankDate || null };
-  // pushmeldingen van ING (via Tasker) die nieuwer zijn dan het bestand of het zelf ingevulde saldo
+  // alles wat na dat beginpunt van de rekening ging of erop kwam:
+  // - pushmeldingen (op tijdstip), ook als ze inmiddels aan een boeking uit een ING-bestand zijn gekoppeld
+  // - boekingen uit een ING-bestand zonder melding (gemist): als ze na de dag van het zelf ingevulde saldo vallen
   let baseAt = !base ? '' : base.from === 'zelf' ? (o.at || o.date + 'T00:00') : base.date + 'T23:59:59';
-  const pushes = effective(txs).filter(t => t.source === 'melding' && t.at).sort((a, b) => a.at < b.at ? -1 : 1);
-  for (const p of pushes) {
+  const eff = effective(txs);
+  const linked = new Map();
+  for (const m of txs) if (m.source === 'melding' && m.linkedTo && !m.deleted && m.at) linked.set(m.linkedTo, m);
+  const events = [];
+  for (const t of eff) {
+    if (t.source === 'melding' && t.at) events.push({ at: t.at, amount: t.amount, balance: t.balance, date: t.date });
+    else if (t.source === 'ing' && base && base.from === 'zelf') {
+      const m = linked.get(t.id);
+      if (m) events.push({ at: m.at, amount: t.amount, balance: null, date: m.date });
+      else if (t.date > base.date) events.push({ at: t.date + 'T12:00:00', amount: t.amount, balance: null, date: t.date });
+    }
+  }
+  events.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+  for (const p of events) {
     if (p.at <= baseAt) continue;
     if (p.balance != null) base = { amount: p.balance, date: p.date, from: 'melding', at: p.at, bankDate: base?.bankDate || null };
-    else if (base) base = { ...base, amount: base.amount + p.amount, date: p.date, from: 'melding', at: p.at };
+    else if (base) base = { ...base, amount: base.amount + p.amount, date: p.date > base.date ? p.date : base.date, from: 'melding', at: p.at };
     baseAt = p.at;
   }
   if (!base) return null;

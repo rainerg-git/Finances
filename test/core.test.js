@@ -232,3 +232,17 @@ test('instellingen samenvoegen per onderdeel', async () => {
   const m2 = S.mergeSettings(r2, sandra);
   assert.deepEqual(m2.balanceOverride, { amount: 200 }); assert.deepEqual(m2.people, ['Rainer', 'Sandra']);
 });
+
+test('saldo blijft kloppen na import zonder saldokolom', () => {
+  const st = { balanceOverride: { amount: 10000, date: '2026-12-10', at: '2026-12-10T10:00:00.000Z' } };
+  const m1 = { id: 'tx_melding_a', source: 'melding', at: '2026-12-12T09:00:00.000Z', date: '2026-12-12', amount: 613629, notes: 'a', balance: null };
+  const m2 = { id: 'tx_melding_b', source: 'melding', at: '2026-12-13T09:00:00.000Z', date: '2026-12-13', amount: -2000, notes: 'b', balance: null };
+  assert.equal(A.latestBalance([m1, m2], st).amount, 10000 + 613629 - 2000);
+  // ING-bestand komt binnen: meldingen gekoppeld, plus een gemiste boeking en een van vóór het saldo
+  const i1 = { id: 'ing_1', source: 'ing', date: '2026-12-12', amount: 613629, balance: null };
+  const i2 = { id: 'ing_2', source: 'ing', date: '2026-12-13', amount: -2000, balance: null };
+  const i3 = { id: 'ing_3', source: 'ing', date: '2026-12-14', amount: -500, balance: null };
+  const i4 = { id: 'ing_4', source: 'ing', date: '2026-12-10', amount: -700, balance: null };
+  const txs = [{ ...m1, linkedTo: 'ing_1' }, { ...m2, linkedTo: 'ing_2' }, i1, i2, i3, i4];
+  assert.equal(A.latestBalance(txs, st).amount, 10000 + 613629 - 2000 - 500);
+});
