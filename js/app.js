@@ -111,14 +111,17 @@ async function addPush(t, m, when, itemId = null) {
   const id = 'tx_melding_' + hash(itemId || (t + '|' + m + '|' + date + '|' + Math.floor(when.getTime() / 900000)));
   const near = x => x.source === 'melding' && !x.deleted && x.amount === p.amount && Math.abs(Date.parse(x.at) - when.getTime()) <= 15 * 60000;
   // dezelfde overboeking kan twee meldingen geven: "betaald" van de andere rekening en "ontvangen" op deze
-  const dup = S.txs.some(x => x.id === id || (near(x) && (x.notes === m || x.transferIn || transfer)));
-  if (dup) return null;
-  const doc = { id, source: 'melding', date, time, at, name: p.name, notes: m, amount: p.amount, balance: p.balance, kind: 'Pushmelding', nameFixed: 4, ...(transfer ? { transferIn: true, category: 'intern' } : {}) };
+  if (S.txs.some(x => x.id === id || (near(x) && (x.transferIn || transfer)))) return null;
+  // zelfde tekst kort na elkaar: kan dezelfde melding twee keer zijn, of echt twee betalingen (twee kinderen op de BSO).
+  // Niet stil weglaten: bewaren als 'mogelijk dubbel' en laten kiezen.
+  const maybeDup = S.txs.some(x => near(x) && x.notes === m && !x.maybeDup);
+  const doc = { id, source: 'melding', date, time, at, name: p.name, notes: m, amount: p.amount, balance: p.balance, kind: 'Pushmelding', nameFixed: 4, ...(maybeDup ? { maybeDup: true } : {}), ...(transfer ? { transferIn: true, category: 'intern' } : {}) };
   const docs = p.onlyBalance ? [] : [transfer ? doc : { ...doc, ...categorize(doc, S.settings.rules) }];
   const patch = { pushLog: log };
   if (p.onlyBalance) patch.balanceOverride = { amount: p.balance, date, at };
   await store.put([...docs, { ...S.settings, ...patch }]);
   const r = await store.all(); S.settings = r.settings; S.txs = r.txs;
+  if (maybeDup) return `Twee keer dezelfde melding: ${signed(p.amount)} ${p.name}. Kijk bij Inzicht of hij er twee keer in hoort.`;
   return p.onlyBalance ? `Saldo bijgewerkt: ${eur(p.balance, true)}` : `Melding verwerkt: ${signed(p.amount)} ${p.name}`;
 }
 
@@ -281,7 +284,7 @@ function txRow(t) {
 }
 
 function alertHtml(a) {
-  return `<div class="alert ${a.level}"><div class="ic">${a.level === 'let' ? '!' : 'i'}</div><div class="l"><b>${esc(a.title)}</b><p>${esc(a.text)}</p><div class="acts">${a.action ? `<button class="btn small" data-act="tip" data-tip="${esc(a.action.tip)}">${esc(a.action.label)}</button>` : ''}${a.category && A.TIPS[a.category] ? `<button class="btn small ghost" data-act="tip" data-tip="${esc(a.category)}">Bespaartips</button>` : ''}${a.pair ? `<button class="btn small" data-act="pairMark" data-ids="${esc(a.pair.join(','))}" data-id="${esc(a.id)}">Ja, niet meetellen</button>` : ''}<button class="btn small ghost" data-act="dismiss" data-id="${esc(a.id)}">Gezien</button></div></div></div>`;
+  return `<div class="alert ${a.level}"><div class="ic">${a.level === 'let' ? '!' : 'i'}</div><div class="l"><b>${esc(a.title)}</b><p>${esc(a.text)}</p><div class="acts">${a.action ? `<button class="btn small" data-act="tip" data-tip="${esc(a.action.tip)}">${esc(a.action.label)}</button>` : ''}${a.category && A.TIPS[a.category] ? `<button class="btn small ghost" data-act="tip" data-tip="${esc(a.category)}">Bespaartips</button>` : ''}${a.dup ? `<button class="btn small" data-act="dupKeep" data-id="${esc(a.dup)}">Twee keer</button><button class="btn small ghost" data-act="dupDrop" data-id="${esc(a.dup)}">Eén keer</button>` : ''}${a.pair ? `<button class="btn small" data-act="pairMark" data-ids="${esc(a.pair.join(','))}" data-id="${esc(a.id)}">Ja, niet meetellen</button>` : ''}${a.dup ? '' : `<button class="btn small ghost" data-act="dismiss" data-id="${esc(a.id)}">Gezien</button>`}</div></div></div>`;
 }
 
 function potsHtml(ws) {
@@ -1403,6 +1406,11 @@ document.addEventListener('click', async e => {
   if (a === 'sub') { S.tab = 'meer'; S.sub = el.dataset.sub || null; S.importResult = ''; window.scrollTo(0, 0); return render(); }
   if (a === 'cardswap') { const cs = [...new Set(S.txs.map(cardOf).filter(Boolean))].sort(); const cur = cs.map(c => whoOf({ notes: 'Pasvolgnr: ' + c })); const map = {}; cs.forEach((c, i) => { map[c] = cur[i] === 0 ? 1 : 0; }); await saveSettings({ cards: map }); toast('Passen omgewisseld'); return render(); }
   if (a === 'catNew') return catEditSheet(null);
+  if (a === 'dupKeep' || a === 'dupDrop') {
+    const t = S.txs.find(x => x.id === el.dataset.id); if (!t) return;
+    await store.put(a === 'dupKeep' ? { ...t, maybeDup: false, dupOk: true } : { ...t, maybeDup: false, deleted: true });
+    toast(a === 'dupKeep' ? 'Telt nu twee keer' : 'Telt één keer'); return;
+  }
   if (a === 'pairMark') {
     const ids = el.dataset.ids.split(',');
     const upd = S.txs.filter(t => ids.includes(t.id)).map(t => ({ ...t, passThrough: true, oneOff: false }));

@@ -27,11 +27,12 @@ function cached(txs, key, fn) {
 
 export function effective(txs) { return cached(txs, 'eff', () => effective0(txs)); }
 function effective0(txs) {
-  const out = txs.filter(t => !t.linkedTo && !t.deleted);
+  // mogelijk dubbele melding: telt pas mee als jullie zeggen dat hij er echt twee keer in hoort
+  const out = txs.filter(t => !t.linkedTo && !t.deleted && !t.maybeDup);
   if (!out.some(t => t.source === 'melding')) return out;
   const seen = [];
   return out.filter(t => {
-    if (t.source !== 'melding') return true;
+    if (t.source !== 'melding' || t.dupOk) return true;
     const ms = Date.parse(t.at || t.date);
     if (seen.some(x => x.amount === t.amount && x.notes === t.notes && Math.abs(x.ms - ms) <= 15 * 60000)) return false;
     seen.push({ amount: t.amount, notes: t.notes, ms });
@@ -339,6 +340,9 @@ const eur2 = c => '€ ' + (Math.abs(c) / 100).toLocaleString('nl-NL', { minimum
 // Meldingen. Elke melding: { id, level: 'let'|'info'|'goed', title, text, action? }
 export function alerts(txs, settings, today) {
   const out = [];
+  // twee gelijke meldingen kort na elkaar: zelf laten kiezen of het er één of twee zijn
+  for (const t of txs) if (t.maybeDup && !t.deleted && !t.linkedTo) out.unshift({ id: 'dup_' + t.id, level: 'let', title: `Dubbele boeking? ${String(t.name).slice(0, 30)}`,
+    text: `Er kwam twee keer dezelfde melding binnen: ${eur2(t.amount)} op ${t.date.slice(8)}-${t.date.slice(5, 7)}${t.time ? ' om ' + t.time : ''}. Staat hij in de ING-app ook twee keer, kies dan "Twee keer". Anders telt hij één keer.`, dup: t.id });
   const rec = recurring(txs, today);
   for (const r of rec.monthly) {
     if (!r.active || r.amount >= 0 || r.previous >= 0 || !(r.direct || catById(r.category).type === 'vast')) continue;

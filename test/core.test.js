@@ -246,3 +246,13 @@ test('saldo blijft kloppen na import zonder saldokolom', () => {
   const txs = [{ ...m1, linkedTo: 'ing_1' }, { ...m2, linkedTo: 'ing_2' }, i1, i2, i3, i4];
   assert.equal(A.latestBalance(txs, st).amount, 10000 + 613629 - 2000 - 500);
 });
+
+test('mogelijk dubbele melding: eerst melden, pas na bevestigen meetellen', () => {
+  const st = { balanceOverride: { amount: 100000, date: '2026-12-22', at: '2026-12-22T10:00:00.000Z' } };
+  const a = { id: 'tx_melding_1', source: 'melding', at: '2026-12-23T07:00:00.000Z', date: '2026-12-23', amount: -55676, notes: 'x', name: 'SPORT BSO', balance: null };
+  const b = { ...a, id: 'tx_melding_2', at: '2026-12-23T07:00:05.000Z', maybeDup: true };
+  assert.equal(A.latestBalance([a, b], st).amount, 100000 - 55676);
+  assert.ok(A.alerts([a, b], {}, '2026-12-23').some(x => x.dup === 'tx_melding_2'));
+  const ok = { ...b, maybeDup: false, dupOk: true };
+  assert.equal(A.latestBalance([a, ok], st).amount, 100000 - 2 * 55676);
+});
